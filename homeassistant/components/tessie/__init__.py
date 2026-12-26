@@ -65,6 +65,9 @@ _LOGGER = logging.getLogger(__name__)
 SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
     {
         "ChargePortLatch",
+        "DestinationLocation",
+        "GpsHeading",
+        "Location",
         "Locked",
         "MediaAudioVolume",
         "MediaNowPlayingAlbum",
@@ -75,6 +78,7 @@ SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
         "MediaNowPlayingTitle",
         "MediaPlaybackSource",
         "MediaPlaybackStatus",
+        "VehicleSpeed",
     }
 )
 TELEMETRY_CONFIG_TIMEOUT = 10

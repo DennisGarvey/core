@@ -107,6 +107,7 @@ class TessieStreamField:
     parse_snapshot: Callable[[Any], Any] = _identity
     stream_only: bool = False
     nullable: bool = False
+    member: str | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -188,6 +189,10 @@ class _StreamValue:
             )
         ):
             return False
+        if self.field.member is not None and isinstance(value, dict):
+            if self.field.member not in value:
+                return False
+            value = value[self.field.member]
         if isinstance(self.field.name, tuple):
             self._parts[name] = value
             value = self._parts
