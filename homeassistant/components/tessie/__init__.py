@@ -64,13 +64,18 @@ _LOGGER = logging.getLogger(__name__)
 
 SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
     {
+        "CabinOverheatProtectionMode",
         "ChargePortDoorOpen",
         "ChargePortLatch",
+        "ClimateKeeperMode",
         "DestinationLocation",
         "DoorState",
         "FdWindow",
         "FpWindow",
         "GpsHeading",
+        "HvacLeftTemperatureRequest",
+        "HvacPower",
+        "InsideTemp",
         "Location",
         "Locked",
         "MediaAudioVolume",

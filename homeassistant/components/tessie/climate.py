@@ -24,13 +24,43 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
 from .const import TessieClimateKeeper
-from .entity import TessieEntity
+from .entity import TessieEntity, TessieStreamField, stream_float
 from .models import TessieVehicleData
 
 PARALLEL_UPDATES = 0
 
 # FanOnly currently not supported by upstream library
 COP_MODES = {"Off": HVACMode.OFF, "On": HVACMode.COOL}
+
+
+HVAC_POWER_ON_VALUES = frozenset(
+    {
+        "HvacPowerStateOn",
+        "HvacPowerStatePrecondition",
+        "HvacPowerStateOverheatProtect",
+        "On",
+        "Precondition",
+        "OverheatProtect",
+    }
+)
+
+CLIMATE_KEEPER_STREAM_MAP = {
+    "ClimateKeeperModeStateOff": TessieClimateKeeper.OFF,
+    "ClimateKeeperModeStateOn": TessieClimateKeeper.ON,
+    "ClimateKeeperModeStateDog": TessieClimateKeeper.DOG,
+    "ClimateKeeperModeStateParty": TessieClimateKeeper.CAMP,
+    "Off": TessieClimateKeeper.OFF,
+    "On": TessieClimateKeeper.ON,
+    "Dog": TessieClimateKeeper.DOG,
+    "Party": TessieClimateKeeper.CAMP,
+}
+
+
+def _hvac_power(value: str) -> bool | None:
+    """Map active HVAC modes to Tessie's climate power flag."""
+    if value in HVAC_POWER_ON_VALUES:
+        return True
+    return False if value in ("Off", "HvacPowerStateOff") else None
 
 
 async def async_setup_entry(
@@ -78,13 +108,35 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
         vehicle: TessieVehicleData,
     ) -> None:
         """Initialize the Climate entity."""
-        super().__init__(vehicle, "primary")
+        super().__init__(
+            vehicle,
+            "primary",
+            "climate_state_is_climate_on",
+            stream_fields={
+                "climate_state_is_climate_on": TessieStreamField(
+                    "HvacPower", _hvac_power
+                ),
+                "climate_state_driver_temp_setting": TessieStreamField(
+                    "HvacLeftTemperatureRequest", stream_float
+                ),
+                "climate_state_inside_temp": TessieStreamField(
+                    "InsideTemp", stream_float, nullable=True
+                ),
+                "climate_state_climate_keeper_mode": TessieStreamField(
+                    "ClimateKeeperMode", CLIMATE_KEEPER_STREAM_MAP.get
+                ),
+                "climate_state_min_avail_temp": TessieStreamField(None),
+                "climate_state_max_avail_temp": TessieStreamField(None),
+            },
+        )
 
     @property
     @override
     def hvac_mode(self) -> HVACMode | None:
         """Return hvac operation ie. heat, cool mode."""
-        if self.get("climate_state_is_climate_on"):
+        if (power := self._value) is None:
+            return None
+        if power:
             return HVACMode.HEAT_COOL
         return HVACMode.OFF
 
@@ -121,16 +173,19 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     @override
     async def async_turn_on(self) -> None:
         """Set the climate state to on."""
-        await self.run(start_climate_preconditioning)
-        self.set(("climate_state_is_climate_on", True))
+        await self.run(
+            start_climate_preconditioning, updates={"climate_state_is_climate_on": True}
+        )
 
     @override
     async def async_turn_off(self) -> None:
         """Set the climate state to off."""
-        await self.run(stop_climate)
-        self.set(
-            ("climate_state_is_climate_on", False),
-            ("climate_state_climate_keeper_mode", "off"),
+        await self.run(
+            stop_climate,
+            updates={
+                "climate_state_is_climate_on": False,
+                "climate_state_climate_keeper_mode": "off",
+            },
         )
 
     @override
@@ -140,8 +195,11 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
             await self.async_set_hvac_mode(mode)
 
         if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
-            await self.run(set_temperature, temperature=temp)
-            self.set(("climate_state_driver_temp_setting", temp))
+            await self.run(
+                set_temperature,
+                temperature=temp,
+                updates={"climate_state_driver_temp_setting": temp},
+            )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -155,17 +213,13 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the climate preset mode."""
         await self.run(
-            set_climate_keeper_mode, mode=self._attr_preset_modes.index(preset_mode)
-        )
-        self.set(
-            (
-                "climate_state_climate_keeper_mode",
-                preset_mode,
-            ),
-            (
-                "climate_state_is_climate_on",
-                preset_mode != self._attr_preset_modes[0],
-            ),
+            set_climate_keeper_mode,
+            mode=self._attr_preset_modes.index(preset_mode),
+            updates={
+                "climate_state_climate_keeper_mode": preset_mode,
+                "climate_state_is_climate_on": preset_mode
+                != self._attr_preset_modes[0],
+            },
         )
 
 
@@ -185,7 +239,20 @@ class TessieCabinOverheatProtectionClimateEntity(TessieEntity, ClimateEntity):
         vehicle: TessieVehicleData,
     ) -> None:
         """Initialize the cabin overheat protection climate entity."""
-        super().__init__(vehicle, "climate_state_cabin_overheat_protection")
+        super().__init__(
+            vehicle,
+            "climate_state_cabin_overheat_protection",
+            stream_fields={
+                "climate_state_cabin_overheat_protection": TessieStreamField(
+                    "CabinOverheatProtectionMode",
+                    lambda value: (
+                        value.removeprefix("CabinOverheatProtectionModeState")
+                        if isinstance(value, str)
+                        else None
+                    ),
+                ),
+            },
+        )
 
     @property
     @override
@@ -209,8 +276,6 @@ class TessieCabinOverheatProtectionClimateEntity(TessieEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the cabin overheat protection mode."""
         if hvac_mode == HVACMode.OFF:
-            await self.run(stop_cabin_overheat_protection)
-            self.set((self.key, "Off"))
+            await self.run(stop_cabin_overheat_protection, updates={self.key: "Off"})
         elif hvac_mode == HVACMode.COOL:
-            await self.run(start_cabin_overheat_protection)
-            self.set((self.key, "On"))
+            await self.run(start_cabin_overheat_protection, updates={self.key: "On"})
