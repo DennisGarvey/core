@@ -78,7 +78,12 @@ SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
         "MediaNowPlayingTitle",
         "MediaPlaybackSource",
         "MediaPlaybackStatus",
+        "SoftwareUpdateAvailable",
+        "SoftwareUpdateInProgress",
+        "SoftwareUpdateInstallationPercentComplete",
+        "SoftwareUpdateVersion",
         "VehicleSpeed",
+        "Version",
     }
 )
 TELEMETRY_CONFIG_TIMEOUT = 10

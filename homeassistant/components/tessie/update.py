@@ -8,10 +8,19 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
 from .const import TessieUpdateStatus
-from .entity import TessieEntity
+from .entity import TessieEntity, TessieStreamField, stream_int
 from .models import TessieVehicleData
 
 PARALLEL_UPDATES = 0
+
+
+def _update_status(values: dict[str, Any]) -> str:
+    """An active installation takes precedence over the availability flag."""
+    if values.get("SoftwareUpdateInProgress"):
+        return TessieUpdateStatus.INSTALLING
+    if values.get("SoftwareUpdateAvailable"):
+        return TessieUpdateStatus.AVAILABLE
+    return ""
 
 
 async def async_setup_entry(
@@ -35,13 +44,39 @@ class TessieUpdateEntity(TessieEntity, UpdateEntity):
         vehicle: TessieVehicleData,
     ) -> None:
         """Initialize the Update."""
-        super().__init__(vehicle, "update")
+        super().__init__(
+            vehicle,
+            "update",
+            "vehicle_state_software_update_status",
+            stream_fields={
+                "vehicle_state_car_version": TessieStreamField(
+                    "Version",
+                    lambda value: value if isinstance(value, str) and value else None,
+                ),
+                "vehicle_state_software_update_status": TessieStreamField(
+                    ("SoftwareUpdateAvailable", "SoftwareUpdateInProgress"),
+                    _update_status,
+                ),
+                "vehicle_state_software_update_version": TessieStreamField(
+                    "SoftwareUpdateVersion",
+                    lambda value: (
+                        value.split(" ")[0] if isinstance(value, str) else None
+                    ),
+                    nullable=True,
+                ),
+                "vehicle_state_software_update_install_perc": TessieStreamField(
+                    "SoftwareUpdateInstallationPercentComplete",
+                    stream_int,
+                    nullable=True,
+                ),
+            },
+        )
 
     @property
     @override
     def supported_features(self) -> UpdateEntityFeature:
         """Flag supported features."""
-        if self.get("vehicle_state_software_update_status") in (
+        if self._value in (
             TessieUpdateStatus.AVAILABLE,
             TessieUpdateStatus.SCHEDULED,
         ):
@@ -53,13 +88,13 @@ class TessieUpdateEntity(TessieEntity, UpdateEntity):
     def installed_version(self) -> str:
         """Return the current app version."""
         # Discard build from version number
-        return self.coordinator.data["vehicle_state_car_version"].split(" ")[0]
+        return (self.get("vehicle_state_car_version") or "").split(" ")[0]
 
     @property
     @override
     def latest_version(self) -> str | None:
         """Return the latest version."""
-        if self.get("vehicle_state_software_update_status") in (
+        if self._value in (
             TessieUpdateStatus.AVAILABLE,
             TessieUpdateStatus.SCHEDULED,
             TessieUpdateStatus.INSTALLING,
@@ -73,19 +108,13 @@ class TessieUpdateEntity(TessieEntity, UpdateEntity):
     @override
     def in_progress(self) -> bool:
         """Update installation progress."""
-        return (
-            self.get("vehicle_state_software_update_status")
-            == TessieUpdateStatus.INSTALLING
-        )
+        return self._value == TessieUpdateStatus.INSTALLING
 
     @property
     @override
     def update_percentage(self) -> int | None:
         """Update installation progress."""
-        if (
-            self.get("vehicle_state_software_update_status")
-            == TessieUpdateStatus.INSTALLING
-        ):
+        if self._value == TessieUpdateStatus.INSTALLING:
             return self.get("vehicle_state_software_update_install_perc")
         return None
 
@@ -102,7 +131,9 @@ class TessieUpdateEntity(TessieEntity, UpdateEntity):
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
         """Install an update."""
-        await self.run(self.api.tessie_schedule_software_update(in_seconds=0))
-        self.set(
-            ("vehicle_state_software_update_status", TessieUpdateStatus.INSTALLING)
+        await self.run(
+            self.api.tessie_schedule_software_update(in_seconds=0),
+            updates={
+                "vehicle_state_software_update_status": TessieUpdateStatus.INSTALLING
+            },
         )
