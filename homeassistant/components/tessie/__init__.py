@@ -65,9 +65,13 @@ _LOGGER = logging.getLogger(__name__)
 SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
     {
         "CabinOverheatProtectionMode",
+        "ChargeCurrentRequest",
+        "ChargeCurrentRequestMax",
+        "ChargeLimitSoc",
         "ChargePortDoorOpen",
         "ChargePortLatch",
         "ClimateKeeperMode",
+        "CurrentLimitMph",
         "DefrostMode",
         "DestinationLocation",
         "DetailedChargeState",

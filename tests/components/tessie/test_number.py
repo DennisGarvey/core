@@ -1,6 +1,7 @@
 """Test the Tessie number platform."""
 
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from syrupy.assertion import SnapshotAssertion
 
@@ -109,3 +110,80 @@ async def test_numbers(
         state = hass.states.get(entity_id)
         assert state.state == "88"
         call.assert_called_once()
+
+
+async def test_streaming_numbers(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test vehicle number entities updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "ChargeCurrentRequest": {"interval_seconds": 60},
+                "ChargeCurrentRequestMax": {"interval_seconds": 60},
+                "ChargeLimitSoc": {"interval_seconds": 1},
+                "CurrentLimitMph": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.NUMBER])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {"key": "ChargeCurrentRequest", "value": {"intValue": 24}},
+                {"key": "ChargeCurrentRequestMax", "value": {"intValue": 48}},
+                {"key": "ChargeLimitSoc", "value": {"intValue": 85}},
+                {"key": "CurrentLimitMph", "value": {"doubleValue": 75.0}},
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    amps = hass.states.get("number.test_charge_current")
+    assert amps is not None
+    assert amps.state == "24.0"
+    assert amps.attributes["max"] == 48.0
+    assert hass.states.get("number.test_charge_limit").state == "85.0"
+    assert hass.states.get("number.test_speed_limit").state == "75.0"
+
+
+async def test_charge_limit_during_command(
+    hass: HomeAssistant, mock_fleet_telemetry_config: AsyncMock
+) -> None:
+    """A live reading during the command supersedes its optimistic value."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"ChargeLimitSoc": {"interval_seconds": 1}}},
+    }
+    entry = await setup_platform(hass, [Platform.NUMBER])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    stream._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    async def set_limit(**kwargs: Any) -> dict[str, bool]:
+        stream.handle_message(
+            {
+                "createdAt": "2026-01-01T00:00:00Z",
+                "data": [{"key": "ChargeLimitSoc", "value": {"intValue": 85}}],
+            }
+        )
+        return TEST_RESPONSE
+
+    entity_id = "number.test_charge_limit"
+    with patch(
+        "homeassistant.components.tessie.number.set_charge_limit", side_effect=set_limit
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 90},
+            blocking=True,
+        )
+    assert hass.states.get(entity_id).state == "85.0"

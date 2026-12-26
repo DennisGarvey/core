@@ -24,7 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
-from .entity import TessieEnergyEntity, TessieEntity
+from .entity import TessieEnergyEntity, TessieEntity, TessieStreamField, stream_float
 from .helpers import handle_command
 from .models import TessieEnergyData, TessieVehicleData
 
@@ -41,6 +41,8 @@ class TessieNumberEntityDescription(NumberEntityDescription):
     native_max_value: float
     min_key: str | None = None
     max_key: str
+    stream_field: str
+    max_stream_field: str | None = None
 
 
 VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
@@ -52,6 +54,8 @@ VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=NumberDeviceClass.CURRENT,
         max_key="charge_state_charge_current_request_max",
+        stream_field="ChargeCurrentRequest",
+        max_stream_field="ChargeCurrentRequestMax",
         func=lambda: set_charging_amps,
         arg="amps",
     ),
@@ -64,6 +68,7 @@ VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
         device_class=NumberDeviceClass.BATTERY,
         min_key="charge_state_charge_limit_soc_min",
         max_key="charge_state_charge_limit_soc_max",
+        stream_field="ChargeLimitSoc",
         func=lambda: set_charge_limit,
         arg="percent",
     ),
@@ -77,6 +82,7 @@ VEHICLE_DESCRIPTIONS: tuple[TessieNumberEntityDescription, ...] = (
         mode=NumberMode.BOX,
         min_key="vehicle_state_speed_limit_mode_min_limit_mph",
         max_key="vehicle_state_speed_limit_mode_max_limit_mph",
+        stream_field="CurrentLimitMph",
         func=lambda: set_speed_limit,
         arg="mph",
     ),
@@ -141,7 +147,15 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
         description: TessieNumberEntityDescription,
     ) -> None:
         """Initialize the Number entity."""
-        super().__init__(vehicle, description.key)
+        fields = {
+            description.key: TessieStreamField(description.stream_field, stream_float),
+            description.max_key: TessieStreamField(
+                description.max_stream_field, stream_float
+            ),
+        }
+        if description.min_key:
+            fields[description.min_key] = TessieStreamField(None)
+        super().__init__(vehicle, description.key, stream_fields=fields)
         self.entity_description = description
 
     @property
@@ -165,9 +179,8 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
     @override
     def native_max_value(self) -> float:
         """Return the maximum value."""
-        return self.get(
-            self.entity_description.max_key, self.entity_description.native_max_value
-        )
+        value = self.get(self.entity_description.max_key)
+        return self.entity_description.native_max_value if value is None else value
 
     @override
     async def async_set_native_value(self, value: float) -> None:
