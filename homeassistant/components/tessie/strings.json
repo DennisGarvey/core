@@ -415,6 +415,9 @@
       "charge_state_est_battery_range": {
         "name": "Battery range estimate"
       },
+      "charge_state_fast_charger_type": {
+        "name": "Fast charger type"
+      },
       "charge_state_ideal_battery_range": {
         "name": "Battery range ideal"
       },
@@ -521,6 +524,9 @@
           "on_grid": "On-grid"
         }
       },
+      "lifetime_energy_charged": {
+        "name": "Lifetime energy charged"
+      },
       "lifetime_energy_used": {
         "name": "Lifetime energy used"
       },
@@ -533,6 +539,9 @@
       "module_temp_min": {
         "name": "Battery module temperature min"
       },
+      "nominal_full_pack_energy": {
+        "name": "Nominal full pack energy"
+      },
       "pack_current": {
         "name": "Battery pack current"
       },
@@ -544,6 +553,9 @@
       },
       "phantom_drain_percent": {
         "name": "Phantom drain"
+      },
+      "self_driving_distance": {
+        "name": "Self-driving distance"
       },
       "solar_energy_exported": {
         "name": "Solar exported"

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import chain
-from typing import cast, override
+from typing import Any, cast, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -42,9 +42,11 @@ from .entity import (
     TessieEnergyEntity,
     TessieEnergyHistoryEntity,
     TessieEntity,
+    TessieStreamField,
     TessieWallConnectorEntity,
+    stream_float,
 )
-from .helpers import charge_state_to_option
+from .helpers import charge_state_to_option, stream_charge_state, stream_charging_cable
 from .models import TessieEnergyData, TessieVehicleData
 
 
@@ -56,6 +58,24 @@ def minutes_to_datetime(value: StateType) -> datetime | None:
     return None
 
 
+def _charger_power(values: dict[str, Any]) -> float | None:
+    """Use the active AC or DC charger reading."""
+    return max(
+        (
+            power
+            for value in values.values()
+            if (power := stream_float(value)) is not None
+        ),
+        default=None,
+    )
+
+
+def _charge_minutes(value: Any) -> float | None:
+    """Normalize hours of remaining charging time to minutes."""
+    hours = stream_float(value)
+    return None if hours is None else hours * 60
+
+
 @dataclass(frozen=True, kw_only=True)
 class TessieSensorEntityDescription(SensorEntityDescription):
     """Describes Tessie Sensor entity."""
@@ -64,6 +84,7 @@ class TessieSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[StateType], StateType | datetime] = lambda x: x
     available_fn: Callable[[StateType], bool] = lambda _: True
     ignored_variance: timedelta | None = None
+    stream_field: TessieStreamField | None = None
 
 
 DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
@@ -72,12 +93,15 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         options=list(TessieChargeStates.values()),
         device_class=SensorDeviceClass.ENUM,
         value_fn=charge_state_to_option,
+        stream_field=TessieStreamField("DetailedChargeState", stream_charge_state),
     ),
     TessieSensorEntityDescription(
         key="charge_state_usable_battery_level",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
+        suggested_display_precision=1,
+        stream_field=TessieStreamField("Soc", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_charge_energy_added",
@@ -88,23 +112,31 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
     ),
     TessieSensorEntityDescription(
         key="charge_state_charger_power",
+        stream_field=TessieStreamField(
+            ("ACChargingPower", "DCChargingPower"), _charger_power
+        ),
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         device_class=SensorDeviceClass.POWER,
+        suggested_display_precision=1,
     ),
     TessieSensorEntityDescription(
         key="charge_state_charger_voltage",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
+        suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("ChargerVoltage", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_charger_actual_current",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=SensorDeviceClass.CURRENT,
+        suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("ChargeAmps", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_charge_rate",
@@ -112,12 +144,14 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfSpeed.MILES_PER_HOUR,
         device_class=SensorDeviceClass.SPEED,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("ChargeRateMilePerHour", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_minutes_to_full_charge",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=minutes_to_datetime,
+        stream_field=TessieStreamField("TimeToFullCharge", _charge_minutes),
     ),
     TessieSensorEntityDescription(
         key="charge_state_battery_range",
@@ -125,6 +159,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfLength.MILES,
         device_class=SensorDeviceClass.DISTANCE,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("RatedRange", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_est_battery_range",
@@ -133,6 +168,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.DISTANCE,
         suggested_display_precision=1,
         entity_registry_enabled_default=False,
+        stream_field=TessieStreamField("EstBatteryRange", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_ideal_battery_range",
@@ -141,6 +177,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.DISTANCE,
         suggested_display_precision=1,
         entity_registry_enabled_default=False,
+        stream_field=TessieStreamField("IdealBatteryRange", stream_float),
     ),
     TessieSensorEntityDescription(
         key="phantom_drain_percent",
@@ -157,6 +194,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY_STORAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=2,
+        stream_field=TessieStreamField("EnergyRemaining", stream_float),
     ),
     TessieSensorEntityDescription(
         key="lifetime_energy_used",
@@ -166,6 +204,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("LifetimeEnergyUsed", stream_float),
     ),
     TessieSensorEntityDescription(
         key="pack_current",
@@ -175,6 +214,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.CURRENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("PackCurrent", stream_float),
     ),
     TessieSensorEntityDescription(
         key="pack_voltage",
@@ -184,6 +224,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.VOLTAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("PackVoltage", stream_float),
     ),
     TessieSensorEntityDescription(
         key="module_temp_min",
@@ -193,6 +234,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("ModuleTempMin", stream_float),
     ),
     TessieSensorEntityDescription(
         key="module_temp_max",
@@ -202,25 +244,33 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("ModuleTempMax", stream_float),
     ),
     TessieSensorEntityDescription(
         key="charge_state_conn_charge_cable",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        stream_field=TessieStreamField("ChargingCableType", stream_charging_cable),
     ),
     TessieSensorEntityDescription(
         key="charge_state_charge_port_latch",
         options=list(TessieChargePortLatchStates.values()),
         device_class=SensorDeviceClass.ENUM,
-        value_fn=lambda value: TessieChargePortLatchStates[cast(str, value)],
+        value_fn=lambda value: TessieChargePortLatchStates.get(cast(str, value)),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        stream_field=TessieStreamField(
+            "ChargePortLatch",
+            lambda v: v.removeprefix("ChargePortLatch") if isinstance(v, str) else None,
+        ),
     ),
     TessieSensorEntityDescription(
         key="drive_state_speed",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfSpeed.MILES_PER_HOUR,
         device_class=SensorDeviceClass.SPEED,
+        suggested_display_precision=0,
+        stream_field=TessieStreamField("VehicleSpeed", stream_float, nullable=True),
     ),
     TessieSensorEntityDescription(
         key="drive_state_power",
@@ -234,6 +284,11 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         options=["p", "d", "r", "n"],
         device_class=SensorDeviceClass.ENUM,
         value_fn=lambda x: x.lower() if isinstance(x, str) else "p",
+        stream_field=TessieStreamField(
+            "Gear",
+            lambda v: v.removeprefix("ShiftState") if isinstance(v, str) else None,
+            nullable=True,
+        ),
     ),
     TessieSensorEntityDescription(
         key="vehicle_state_odometer",
@@ -242,6 +297,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.DISTANCE,
         suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("Odometer", stream_float),
     ),
     TessieSensorEntityDescription(
         key="vehicle_state_tpms_pressure_fl",
@@ -251,6 +307,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.PRESSURE,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("TpmsPressureFl", stream_float),
     ),
     TessieSensorEntityDescription(
         key="vehicle_state_tpms_pressure_fr",
@@ -260,6 +317,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.PRESSURE,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("TpmsPressureFr", stream_float),
     ),
     TessieSensorEntityDescription(
         key="vehicle_state_tpms_pressure_rl",
@@ -269,6 +327,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.PRESSURE,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("TpmsPressureRl", stream_float),
     ),
     TessieSensorEntityDescription(
         key="vehicle_state_tpms_pressure_rr",
@@ -278,6 +337,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.PRESSURE,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("TpmsPressureRr", stream_float),
     ),
     TessieSensorEntityDescription(
         key="climate_state_inside_temp",
@@ -285,6 +345,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("InsideTemp", stream_float),
     ),
     TessieSensorEntityDescription(
         key="climate_state_outside_temp",
@@ -292,6 +353,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         suggested_display_precision=1,
+        stream_field=TessieStreamField("OutsideTemp", stream_float),
     ),
     TessieSensorEntityDescription(
         key="climate_state_driver_temp_setting",
@@ -300,6 +362,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("HvacLeftTemperatureRequest", stream_float),
     ),
     TessieSensorEntityDescription(
         key="climate_state_passenger_temp_setting",
@@ -308,36 +371,92 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         suggested_display_precision=1,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("HvacRightTemperatureRequest", stream_float),
     ),
     TessieSensorEntityDescription(
         key="drive_state_active_route_traffic_minutes_delay",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         device_class=SensorDeviceClass.DURATION,
+        stream_field=TessieStreamField(
+            "RouteTrafficMinutesDelay", stream_float, nullable=True
+        ),
     ),
     TessieSensorEntityDescription(
         key="drive_state_active_route_energy_at_arrival",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
+        suggested_display_precision=0,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField(
+            "ExpectedEnergyPercentAtTripArrival", stream_float, nullable=True
+        ),
     ),
     TessieSensorEntityDescription(
         key="drive_state_active_route_miles_to_arrival",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfLength.MILES,
         device_class=SensorDeviceClass.DISTANCE,
+        suggested_display_precision=1,
+        stream_field=TessieStreamField("MilesToArrival", stream_float, nullable=True),
     ),
     TessieSensorEntityDescription(
         key="drive_state_active_route_minutes_to_arrival",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=lambda value: dt_util.now() + timedelta(minutes=cast(float, value)),
+        value_fn=lambda value: (
+            dt_util.now() + timedelta(minutes=cast(float, value))
+            if value is not None
+            else None
+        ),
         ignored_variance=timedelta(seconds=30),
         available_fn=lambda x: x is not None,
+        stream_field=TessieStreamField("MinutesToArrival", stream_float, nullable=True),
     ),
     TessieSensorEntityDescription(
         key="drive_state_active_route_destination",
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("DestinationName", nullable=True),
+    ),
+    TessieSensorEntityDescription(
+        key="nominal_full_pack_energy",
+        data_key="charge_state_nominal_full_pack_energy",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=2,
+        stream_field=TessieStreamField(
+            "NominalFullPackEnergyKwh", stream_float, optional=True
+        ),
+    ),
+    TessieSensorEntityDescription(
+        key="lifetime_energy_charged",
+        data_key="charge_state_lifetime_energy_charged",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=1,
+        stream_field=TessieStreamField(
+            "LifetimeEnergyChargedKwh", stream_float, optional=True
+        ),
+    ),
+    TessieSensorEntityDescription(
+        key="charge_state_fast_charger_type",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("FastChargerType"),
+    ),
+    TessieSensorEntityDescription(
+        key="self_driving_distance",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfLength.MILES,
+        device_class=SensorDeviceClass.DISTANCE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=1,
+        stream_field=TessieStreamField(
+            "SelfDrivingMilesSinceReset", stream_float, stream_only=True
+        ),
     ),
 )
 
@@ -493,6 +612,10 @@ async def async_setup_entry(
                 TessieVehicleSensorEntity(vehicle, description)
                 for vehicle in entry.runtime_data.vehicles
                 for description in DESCRIPTIONS
+                if not description.stream_field
+                or description.stream_field.can_create(
+                    vehicle, description.data_key or description.key
+                )
             ),
             (  # Add energy site info
                 TessieEnergyInfoSensorEntity(energysite, description)
@@ -544,7 +667,16 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
             self._ignore_variance = ignore_variance(
                 lambda value: value, description.ignored_variance
             )
-        super().__init__(vehicle, description.key, description.data_key)
+        super().__init__(
+            vehicle,
+            description.key,
+            description.data_key,
+            stream_fields={
+                description.data_key or description.key: description.stream_field
+            }
+            if description.stream_field
+            else None,
+        )
 
     @property
     @override

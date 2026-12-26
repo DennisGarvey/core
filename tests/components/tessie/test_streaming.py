@@ -814,7 +814,7 @@ async def test_streaming_skips_stream_when_no_supported_fields(
     mock_fleet_telemetry_config.return_value = {
         "synced": True,
         "key_paired": True,
-        "config": {"fields": {"Soc": {"interval_seconds": 1}}},
+        "config": {"fields": {"WheelType": {"interval_seconds": 600}}},
     }
 
     entry = await setup_platform(hass, [Platform.LOCK])
