@@ -1,6 +1,6 @@
 """Test the Tessie select platform."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -157,3 +157,45 @@ async def test_errors(hass: HomeAssistant) -> None:
         )
     mock_set.assert_called_once()
     assert isinstance(error.value.__cause__, UnsupportedVehicle)
+
+
+async def test_streaming_selects(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test vehicle seat select entities updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "SeatHeaterLeft": {"interval_seconds": 1},
+                "ClimateSeatCoolingFrontLeft": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.SELECT])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {"key": "SeatHeaterLeft", "value": {"intValue": 3}},
+                {
+                    "key": "ClimateSeatCoolingFrontLeft",
+                    "value": {"stringValue": "Medium"},
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("select.test_seat_heater_left").state
+        == TessieSeatHeaterOptions.HIGH
+    )
+    assert (
+        hass.states.get("select.test_seat_cooler_left").state
+        == TessieSeatCoolerOptions.MEDIUM
+    )

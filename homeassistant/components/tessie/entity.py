@@ -551,12 +551,6 @@ class TessieEntity(Entity):
                     self.coordinator.data[key] = value
             self._handle_vehicle_update()
 
-    def set(self, *args: Any) -> None:
-        """Set a value in coordinator data."""
-        for key, value in args:
-            self.coordinator.data[key] = value
-        self._handle_vehicle_update()
-
 
 class TessieEnergyEntity(TessieBaseEntity):
     """Parent class for Tessie energy site entities."""

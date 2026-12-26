@@ -1,7 +1,7 @@
 """Select platform for Tessie integration."""
 
 from itertools import chain
-from typing import override
+from typing import Any, override
 
 from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
 from tessie_api import set_seat_cool, set_seat_heat
@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
 from .const import TessieSeatCoolerOptions, TessieSeatHeaterOptions
-from .entity import TessieEnergyEntity, TessieEntity
+from .entity import TessieEnergyEntity, TessieEntity, TessieStreamField
 from .helpers import handle_command
 from .models import TessieEnergyData
 
@@ -31,7 +31,33 @@ SEAT_COOLERS = {
     "climate_state_seat_fan_front_right": "front_right",
 }
 
+SEAT_HEATER_STREAM_FIELDS = {
+    "climate_state_seat_heater_left": "SeatHeaterLeft",
+    "climate_state_seat_heater_right": "SeatHeaterRight",
+    "climate_state_seat_heater_rear_left": "SeatHeaterRearLeft",
+    "climate_state_seat_heater_rear_center": "SeatHeaterRearCenter",
+    "climate_state_seat_heater_rear_right": "SeatHeaterRearRight",
+}
+
+SEAT_COOLER_STREAM_FIELDS = {
+    "climate_state_seat_fan_front_left": "ClimateSeatCoolingFrontLeft",
+    "climate_state_seat_fan_front_right": "ClimateSeatCoolingFrontRight",
+}
+
 PARALLEL_UPDATES = 0
+
+
+def _seat_level(value: Any) -> int | None:
+    """Normalize numerical and named seat settings."""
+    if isinstance(value, str):
+        if value in ("0", "1", "2", "3"):
+            return int(value)
+        for index, option in enumerate(TessieSeatHeaterOptions):
+            if value.lower().endswith(option):
+                return index
+    if type(value) is int and 0 <= value <= 3:
+        return value
+    return None
 
 
 async def async_setup_entry(
@@ -44,13 +70,29 @@ async def async_setup_entry(
     async_add_entities(
         chain(
             (
-                TessieSeatHeaterSelectEntity(vehicle, key)
+                TessieSeatHeaterSelectEntity(
+                    vehicle,
+                    key,
+                    stream_fields={
+                        key: TessieStreamField(
+                            SEAT_HEATER_STREAM_FIELDS.get(key), _seat_level
+                        )
+                    },
+                )
                 for vehicle in entry.runtime_data.vehicles
                 for key in SEAT_HEATERS
                 if key in vehicle.data_coordinator.data
             ),
             (
-                TessieSeatCoolerSelectEntity(vehicle, key)
+                TessieSeatCoolerSelectEntity(
+                    vehicle,
+                    key,
+                    stream_fields={
+                        key: TessieStreamField(
+                            SEAT_COOLER_STREAM_FIELDS.get(key), _seat_level
+                        )
+                    },
+                )
                 for vehicle in entry.runtime_data.vehicles
                 for key in SEAT_COOLERS
                 if key in vehicle.data_coordinator.data
@@ -84,14 +126,18 @@ class TessieSeatHeaterSelectEntity(TessieEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the current selected option."""
-        return self._attr_options[self._value]
+        return self._attr_options[self._value] if self._value is not None else None
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         level = self._attr_options.index(option)
-        await self.run(set_seat_heat, seat=SEAT_HEATERS[self.key], level=level)
-        self.set((self.key, level))
+        await self.run(
+            set_seat_heat,
+            seat=SEAT_HEATERS[self.key],
+            level=level,
+            updates={self.key: level},
+        )
 
 
 class TessieSeatCoolerSelectEntity(TessieEntity, SelectEntity):
@@ -108,14 +154,18 @@ class TessieSeatCoolerSelectEntity(TessieEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the current selected option."""
-        return self._attr_options[self._value]
+        return self._attr_options[self._value] if self._value is not None else None
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         level = self._attr_options.index(option)
-        await self.run(set_seat_cool, seat=SEAT_COOLERS[self.key], level=level)
-        self.set((self.key, level))
+        await self.run(
+            set_seat_cool,
+            seat=SEAT_COOLERS[self.key],
+            level=level,
+            updates={self.key: level},
+        )
 
 
 class TessieOperationSelectEntity(TessieEnergyEntity, SelectEntity):
