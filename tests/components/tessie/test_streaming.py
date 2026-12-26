@@ -24,6 +24,7 @@ from homeassistant.components.homeassistant import (
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
 from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
+from homeassistant.components.tessie.entity import stream_float, stream_int
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -2058,3 +2059,17 @@ async def test_streaming_live_update_during_retry(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_not_awaited()
+
+
+def test_stream_numeric_helpers() -> None:
+    """Test stream_float and stream_int coercion for telemetry values."""
+    assert stream_float(None) is None
+    assert stream_float(True) is None
+    assert stream_float("not-a-number") is None
+    assert stream_float("54.5") == 54.5
+    assert stream_float(42) == 42.0
+
+    assert stream_int(None) is None
+    assert stream_int("bad") is None
+    assert stream_int("180000") == 180000
+    assert stream_int(12.9) == 12

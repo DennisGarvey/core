@@ -173,9 +173,10 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
         await self.run(
-            self.entity_description.func(), **{self.entity_description.arg: value}
+            self.entity_description.func(),
+            updates={self.key: value},
+            **{self.entity_description.arg: value},
         )
-        self.set((self.key, value))
 
 
 class TessieEnergyInfoNumberSensorEntity(TessieEnergyEntity, NumberEntity):
