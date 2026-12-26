@@ -296,13 +296,19 @@ class _StreamValue:
 
     def poll(self, data: dict[str, Any]) -> None:
         """Use cached state during an outage without undoing pending commands."""
-        if self.apply_snapshot(data, time.monotonic()):
+        if self.apply_snapshot(data, time.monotonic()) or self._command_pending:
             self.available = True
-        elif (
-            not self._command_pending
-            or self.field.parse_snapshot(data.get(self.data_key)) is None
-        ):
-            self.available = False
+        else:
+            snapshot_ts = self._snapshot_timestamp_ms(data)
+            last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
+            if self.field.parse_snapshot(data.get(self.data_key)) is None and (
+                snapshot_ts is None or snapshot_ts >= last_vehicle_ts
+            ):
+                self.value = None
+                self.available = True
+                self._last_stream_valid = False
+            else:
+                self.available = False
 
 
 class TessieEntity(Entity):
@@ -312,6 +318,7 @@ class TessieEntity(Entity):
     _attr_should_poll = False
     _disconnect_unsub: CALLBACK_TYPE | None = None
     _poll_unsub: CALLBACK_TYPE | None = None
+    _command_sequence = 0
     _fallback = False
     _poll_received = False
 
@@ -342,6 +349,7 @@ class TessieEntity(Entity):
         self._cached_fields = [
             state for state in self._streams.values() if not state.field.stream_only
         ]
+        self._last_successful_command: dict[str, int] = {}
         self._pending: list[_StreamValue] = []
         self._needs_polling = len(self._streams) < len(fields) or not self._streams
         self._primary_polled = not self._streams or (
@@ -522,10 +530,10 @@ class TessieEntity(Entity):
         data = (
             self.coordinator.data
             if self._poll_received and self.coordinator.last_update_success
-            else {}
+            else None
         )
         for state in self._streams.values():
-            if state.field.stream_only:
+            if data is None or state.field.stream_only:
                 state.available = False
             else:
                 state.poll(data)
@@ -539,6 +547,8 @@ class TessieEntity(Entity):
         **kargs: Any,
     ) -> None:
         """Run a command, preserving live updates to each affected field."""
+        self._command_sequence += 1
+        sequence = self._command_sequence
         before = self.coordinator.data
         live_before = {key: state.live_updates for key, state in self._streams.items()}
         if isawaitable(command):
@@ -555,6 +565,9 @@ class TessieEntity(Entity):
             )
         if updates:
             for key, value in updates.items():
+                if sequence < self._last_successful_command.get(key, 0):
+                    continue
+                self._last_successful_command[key] = sequence
                 if state := self._streams.get(key):
                     if state.live_updates == live_before[key]:
                         state.command_completed(value, before)

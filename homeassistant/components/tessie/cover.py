@@ -85,12 +85,15 @@ class TessieWindowEntity(TessieEntity, CoverEntity):
     @override
     def is_closed(self) -> bool | None:
         """Return if the cover is closed or not."""
-        return (
-            self.get("vehicle_state_fd_window") == TessieCoverStates.CLOSED
-            and self.get("vehicle_state_fp_window") == TessieCoverStates.CLOSED
-            and self.get("vehicle_state_rd_window") == TessieCoverStates.CLOSED
-            and self.get("vehicle_state_rp_window") == TessieCoverStates.CLOSED
+        windows = (
+            self.get("vehicle_state_fd_window"),
+            self.get("vehicle_state_fp_window"),
+            self.get("vehicle_state_rd_window"),
+            self.get("vehicle_state_rp_window"),
         )
+        if any(windows):
+            return False
+        return None if None in windows else True
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:

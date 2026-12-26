@@ -15,7 +15,7 @@ from homeassistant.components.cover import (
     CoverState,
 )
 from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -210,3 +210,25 @@ async def test_trunk_during_stream_outage(
         {"data": [{"key": "DoorState", "value": {"doorValue": {"TrunkRear": False}}}]}
     )
     assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+
+async def test_partial_window_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """A missing window reading alone does not imply an open window."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"FdWindow": {"interval_seconds": 1}}},
+    }
+    await setup_platform(hass, [Platform.COVER])
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"].pop("fd_window")
+    snapshot["vehicle_state"]["timestamp"] += 10000
+    mock_get_state.return_value = snapshot
+    freezer.tick(STREAM_DISCONNECT_GRACE_PERIOD)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("cover.test_vent_windows").state == STATE_UNKNOWN

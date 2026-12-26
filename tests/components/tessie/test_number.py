@@ -1,8 +1,11 @@
 """Test the Tessie number platform."""
 
+from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
@@ -10,11 +13,18 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
+from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
+from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .common import TEST_RESPONSE, assert_entities, setup_platform
+from .common import (
+    TEST_RESPONSE,
+    TEST_VEHICLE_STATE_ONLINE,
+    assert_entities,
+    setup_platform,
+)
 
 
 async def test_numbers(
@@ -187,3 +197,42 @@ async def test_charge_limit_during_command(
             blocking=True,
         )
     assert hass.states.get(entity_id).state == "85.0"
+
+
+async def test_charge_limit_during_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Keep a successful limit until a newer observation supersedes it."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"ChargeLimitSoc": {"interval_seconds": 1}}},
+    }
+    await setup_platform(hass, [Platform.NUMBER])
+    entity_id = "number.test_charge_limit"
+    with patch(
+        "homeassistant.components.tessie.number.set_charge_limit",
+        return_value=TEST_RESPONSE,
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 90},
+            blocking=True,
+        )
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["charge_state"]["charge_limit_soc"] = 75
+    mock_get_state.return_value = snapshot
+    freezer.tick(2 * STREAM_DISCONNECT_GRACE_PERIOD)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert float(hass.states.get(entity_id).state) == 90
+
+    snapshot["charge_state"]["timestamp"] += 10000
+    snapshot["charge_state"]["charge_limit_soc"] = 85
+    freezer.tick(TESSIE_SYNC_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert float(hass.states.get(entity_id).state) == 85
