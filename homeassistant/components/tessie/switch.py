@@ -29,8 +29,13 @@ from homeassistant.helpers.typing import StateType
 
 from . import TessieConfigEntry
 from .const import TessieChargeStates
-from .entity import TessieEnergyEntity, TessieEntity
-from .helpers import charge_state_to_option, handle_command
+from .entity import TessieEnergyEntity, TessieEntity, TessieStreamField
+from .helpers import (
+    charge_state_to_option,
+    handle_command,
+    stream_bool,
+    stream_charge_state,
+)
 from .models import TessieEnergyData, TessieVehicleData
 
 
@@ -38,6 +43,7 @@ from .models import TessieEnergyData, TessieVehicleData
 class TessieSwitchEntityDescription(SwitchEntityDescription):
     """Describes Tessie Switch entity."""
 
+    stream_field: TessieStreamField
     on_func: Callable
     off_func: Callable
     value_func: Callable[[StateType], bool] = bool
@@ -47,26 +53,38 @@ class TessieSwitchEntityDescription(SwitchEntityDescription):
 DESCRIPTIONS: tuple[TessieSwitchEntityDescription, ...] = (
     TessieSwitchEntityDescription(
         key="climate_state_defrost_mode",
+        stream_field=TessieStreamField(
+            "DefrostMode", lambda v: v not in ("DefrostModeStateOff", "Off", 0)
+        ),
         on_func=lambda: start_defrost,
         off_func=lambda: stop_defrost,
     ),
     TessieSwitchEntityDescription(
         key="vehicle_state_sentry_mode",
+        stream_field=TessieStreamField(
+            "SentryMode", lambda v: v not in ("SentryModeStateOff", "Off", False)
+        ),
         on_func=lambda: enable_sentry_mode,
         off_func=lambda: disable_sentry_mode,
     ),
     TessieSwitchEntityDescription(
         key="vehicle_state_valet_mode",
+        stream_field=TessieStreamField("ValetModeEnabled", stream_bool),
         on_func=lambda: enable_valet_mode,
         off_func=lambda: disable_valet_mode,
     ),
     TessieSwitchEntityDescription(
         key="climate_state_steering_wheel_heater",
+        stream_field=TessieStreamField(
+            "HvacSteeringWheelHeatLevel",
+            lambda v: v not in (0, "0", "Off", "StwHeatLevelOff", False),
+        ),
         on_func=lambda: start_steering_wheel_heater,
         off_func=lambda: stop_steering_wheel_heater,
     ),
     TessieSwitchEntityDescription(
         key="charge_state_charging_state",
+        stream_field=TessieStreamField("DetailedChargeState", stream_charge_state),
         unique_id="charge_state_charge_enable_request",
         on_func=lambda: start_charging,
         off_func=lambda: stop_charging,
@@ -123,27 +141,37 @@ class TessieSwitchEntity(TessieEntity, SwitchEntity):
     ) -> None:
         """Initialize the Switch."""
         self.entity_description = description
-        super().__init__(vehicle, description.key)
+        super().__init__(
+            vehicle,
+            description.key,
+            stream_fields={description.key: description.stream_field},
+        )
         if description.unique_id:
             self._attr_unique_id = f"{vehicle.vin}-{description.unique_id}"
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return the state of the Switch."""
+        if self._value is None:
+            return None
         return self.entity_description.value_func(self._value)
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the Switch."""
-        await self.run(self.entity_description.on_func())
-        self.set((self.entity_description.key, True))
+        await self.run(
+            self.entity_description.on_func(),
+            updates={self.entity_description.key: True},
+        )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the Switch."""
-        await self.run(self.entity_description.off_func())
-        self.set((self.entity_description.key, False))
+        await self.run(
+            self.entity_description.off_func(),
+            updates={self.entity_description.key: False},
+        )
 
 
 class TessieChargeFromGridSwitchEntity(TessieEnergyEntity, SwitchEntity):

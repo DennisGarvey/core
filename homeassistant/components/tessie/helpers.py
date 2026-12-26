@@ -77,3 +77,12 @@ def stream_window(value: Any) -> bool | None:
 def stream_bool(value: Any) -> bool | None:
     """Accept boolean telemetry values, including false."""
     return value if isinstance(value, bool) else None
+
+
+def stream_charge_state(value: Any) -> str | None:
+    """Map a DetailedChargeState enum to the cached charging state."""
+    if isinstance(value, str):
+        state = value.removeprefix("DetailedChargeState")
+        if state in TessieChargeStates:
+            return state
+    return None

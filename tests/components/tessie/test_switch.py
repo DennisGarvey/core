@@ -1,6 +1,6 @@
 """Test the Tessie switch platform."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -126,3 +126,49 @@ async def test_switch_services(
         state = hass.states.get(entity_id)
         assert state.state == STATE_OFF
         call.assert_called_once()
+
+
+async def test_streaming_switches(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test vehicle switches updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "DefrostMode": {"interval_seconds": 1},
+                "SentryMode": {"interval_seconds": 1},
+                "ValetModeEnabled": {"interval_seconds": 1},
+                "HvacSteeringWheelHeatLevel": {"interval_seconds": 1},
+                "DetailedChargeState": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.SWITCH])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {
+                    "key": "SentryMode",
+                    "value": {"sentryModeStateValue": "SentryModeStateOff"},
+                },
+                {"key": "ValetModeEnabled", "value": {"booleanValue": True}},
+                {
+                    "key": "DetailedChargeState",
+                    "value": {
+                        "detailedChargeStateValue": "DetailedChargeStateCharging"
+                    },
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.test_sentry_mode").state == STATE_OFF
+    assert hass.states.get("switch.test_valet_mode").state == STATE_ON
+    assert hass.states.get("switch.test_charge").state == STATE_ON
