@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import StateType
 
-from .common import assert_entities, setup_platform
+from .common import assert_entities, set_stream_connected, setup_platform
 
 
 @pytest.mark.parametrize(
@@ -127,7 +127,7 @@ async def test_driver_occupancy_after_disconnect(
     entry = await setup_platform(hass, [Platform.BINARY_SENSOR])
     stream = entry.runtime_data.vehicles[0].stream_vehicle
     assert stream is not None
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     stream.handle_message(
         {
             "createdAt": "2026-01-01T00:00:00Z",
@@ -135,7 +135,7 @@ async def test_driver_occupancy_after_disconnect(
         }
     )
     entity_id = "binary_sensor.test_driver_seat_occupied"
-    stream._set_connected(False)
+    set_stream_connected(stream, False)
     assert hass.states.get(entity_id).state == "on"
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
     async_fire_time_changed(hass)
@@ -143,7 +143,7 @@ async def test_driver_occupancy_after_disconnect(
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
     mock_get_state.reset_mock()
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_not_awaited()
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE

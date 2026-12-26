@@ -26,6 +26,7 @@ from .common import (
     TEST_RESPONSE_ERROR,
     TEST_VEHICLE_STATE_ONLINE,
     assert_entities,
+    set_stream_connected,
     setup_platform,
 )
 
@@ -179,9 +180,9 @@ async def test_trunk_during_stream_outage(
     entry = await setup_platform(hass, [Platform.COVER])
     stream = entry.runtime_data.vehicles[0].stream_vehicle
     assert stream is not None
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    stream._set_connected(False)
+    set_stream_connected(stream, False)
     snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     snapshot["vehicle_state"]["rt"] = 1
     snapshot["vehicle_state"]["timestamp"] += 10000
@@ -200,7 +201,7 @@ async def test_trunk_during_stream_outage(
         )
         toggle.assert_not_called()
 
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     stream.handle_message(
         {"data": [{"key": "DoorState", "value": {"doorValue": {"TrunkFront": True}}}]}

@@ -20,7 +20,12 @@ from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .common import ERROR_CONNECTION, TEST_VEHICLE_STATE_ONLINE, setup_platform
+from .common import (
+    ERROR_CONNECTION,
+    TEST_VEHICLE_STATE_ONLINE,
+    set_stream_connected,
+    setup_platform,
+)
 
 WAIT = timedelta(seconds=TESSIE_SYNC_INTERVAL)
 
@@ -238,7 +243,7 @@ async def test_media_partial_telemetry(
     entry = await setup_platform(hass, [Platform.MEDIA_PLAYER])
     stream = entry.runtime_data.vehicles[0].stream_vehicle
     assert stream is not None
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     stream.handle_message(
         {

@@ -210,8 +210,8 @@ class _StreamValue:
         parsed = self.field.convert(value) if value is not None else None
         self.value = parsed
         if parsed is not None:
-            self.available = True
             if not is_resend:
+                self.available = True
                 self.live_updates += 1
                 self._last_live_update_at = time.monotonic()
                 self._last_live_update_has_ts = frame_ts is not None
@@ -394,6 +394,11 @@ class TessieEntity(Entity):
                 stream.listen_field(name, partial(self._handle_frame, name, states))
             )
         if self._cached_fields:
+            self.async_on_remove(
+                partial(
+                    self.coordinator.async_cancel_snapshot, self._handle_manual_refresh
+                )
+            )
             self.async_on_remove(self.vehicle.add_rehydrate_listener(self._rehydrate))
         self.async_on_remove(stream.listen_connection(self._handle_connection))
         self.async_on_remove(self._stop_polling)
@@ -416,7 +421,11 @@ class TessieEntity(Entity):
     @callback
     def _handle_manual_refresh(self) -> None:
         """Apply a manual update while fallback polling is inactive."""
-        if self.hass is None or not self.coordinator.last_update_success:
+        if (
+            self.hass is None
+            or not self.enabled
+            or not self.coordinator.last_update_success
+        ):
             return
         if not self._fallback:
             self._apply_snapshot(

@@ -10,7 +10,12 @@ from homeassistant.const import EVENT_STATE_CHANGED, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .common import TEST_VEHICLE_STATE_ONLINE, assert_entities, setup_platform
+from .common import (
+    TEST_VEHICLE_STATE_ONLINE,
+    assert_entities,
+    set_stream_connected,
+    setup_platform,
+)
 
 
 async def test_device_tracker(
@@ -88,16 +93,16 @@ async def test_location_recovery(
     entry = await setup_platform(hass, [Platform.DEVICE_TRACKER])
     stream = entry.runtime_data.vehicles[0].stream_vehicle
     assert stream is not None
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    stream._set_connected(False)
+    set_stream_connected(stream, False)
 
     snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     snapshot["drive_state"]["timestamp"] += 10000
     snapshot["drive_state"].update(latitude=37.5, longitude=-122.1)
     mock_get_state.return_value = snapshot
     changes = async_capture_events(hass, EVENT_STATE_CHANGED)
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     locations = [
         event.data["new_state"].attributes

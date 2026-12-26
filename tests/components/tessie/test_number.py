@@ -23,6 +23,7 @@ from .common import (
     TEST_RESPONSE,
     TEST_VEHICLE_STATE_ONLINE,
     assert_entities,
+    set_stream_connected,
     setup_platform,
 )
 
@@ -174,7 +175,7 @@ async def test_charge_limit_during_command(
     entry = await setup_platform(hass, [Platform.NUMBER])
     stream = entry.runtime_data.vehicles[0].stream_vehicle
     assert stream is not None
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     async def set_limit(**kwargs: Any) -> dict[str, bool]:

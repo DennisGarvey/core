@@ -21,6 +21,7 @@ from .common import (
     TEST_STATE_OF_ALL_VEHICLES,
     TEST_VEHICLE_STATE_ONLINE,
     assert_entities,
+    set_stream_connected,
     setup_platform,
 )
 
@@ -218,7 +219,7 @@ async def test_battery_level_recovery(
     entry = await setup_platform(hass, [Platform.SENSOR])
     stream = entry.runtime_data.vehicles[0].stream_vehicle
     assert stream is not None
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     entity_id = "sensor.test_battery_level"
     snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
@@ -241,7 +242,7 @@ async def test_battery_level_recovery(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     report_soc(10, 75.4)
-    stream._set_connected(False)
+    set_stream_connected(stream, False)
     await poll(TESSIE_SYNC_INTERVAL)
     assert hass.states.get(entity_id).state == "75.4"
     snapshot["charge_state"]["timestamp"] += 20000
@@ -249,7 +250,7 @@ async def test_battery_level_recovery(
     await poll(STREAM_DISCONNECT_GRACE_PERIOD)
     assert float(hass.states.get(entity_id).state) == 76
 
-    stream._set_connected(True)
+    set_stream_connected(stream, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     report_soc(15, 75.6)
     assert float(hass.states.get(entity_id).state) == 76
