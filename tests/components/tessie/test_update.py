@@ -135,3 +135,33 @@ async def test_streaming_update(
     assert state.attributes["latest_version"] == "2025.8.1"
     assert state.attributes["in_progress"] is True
     assert state.attributes["update_percentage"] == 42
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param({"result": False, "reason": "rejected"}, id="tessie"),
+        pytest.param({"response": {"result": False, "reason": "rejected"}}, id="fleet"),
+    ],
+)
+async def test_rejected_update(hass: HomeAssistant, result: dict[str, object]) -> None:
+    """The update must not appear in progress after a vehicle rejection."""
+    await setup_platform(hass, [Platform.UPDATE])
+    entity_id = "update.test_update"
+    with (
+        patch(
+            "tesla_fleet_api.tessie.Vehicle.tessie_schedule_software_update",
+            return_value=result,
+        ),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    assert error.value.translation_key == "command_failed"
+    assert not hass.states.get(entity_id).attributes[
+        UpdateEntityStateAttribute.IN_PROGRESS
+    ]

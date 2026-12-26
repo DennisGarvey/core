@@ -24,7 +24,7 @@ from .coordinator import (
     TessieEnergySiteLiveCoordinator,
     TessieStateUpdateCoordinator,
 )
-from .helpers import handle_command, handle_legacy_command
+from .helpers import handle_vehicle_command
 from .models import TessieEnergyData, TessieVehicleData
 
 
@@ -551,18 +551,16 @@ class TessieEntity(Entity):
         sequence = self._command_sequence
         before = self.coordinator.data
         live_before = {key: state.live_updates for key, state in self._streams.items()}
-        if isawaitable(command):
-            await handle_command(command)
-        else:
-            await handle_legacy_command(
-                command(
-                    session=self.coordinator.session,
-                    vin=self.vin,
-                    api_key=self.coordinator.api_key,
-                    **kargs,
-                ),
-                name=getattr(self, "name", self.entity_id),
+        if not isawaitable(command):
+            command = command(
+                session=self.coordinator.session,
+                vin=self.vin,
+                api_key=self.coordinator.api_key,
+                **kargs,
             )
+        await handle_vehicle_command(
+            command, name=getattr(self, "name", self.entity_id)
+        )
         if updates:
             for key, value in updates.items():
                 if sequence < self._last_successful_command.get(key, 0):
