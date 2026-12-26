@@ -106,6 +106,7 @@ class TessieStreamField:
     convert: Callable[[Any], Any] = _identity
     parse_snapshot: Callable[[Any], Any] = _identity
     stream_only: bool = False
+    optional: bool = False
     nullable: bool = False
     member: str | None = None
 
@@ -119,6 +120,16 @@ class TessieStreamField:
     def supported(self, vehicle: TessieVehicleData) -> bool:
         """Return whether the vehicle streams all required signals."""
         return bool(self.names) and vehicle.streams_fields(*self.names)
+
+    def can_create(self, vehicle: TessieVehicleData, key: str) -> bool:
+        """Only expose optional sensors when the vehicle has a source for them."""
+        if self.stream_only:
+            return self.supported(vehicle)
+        return (
+            not self.optional
+            or key in vehicle.data_coordinator.data
+            or self.supported(vehicle)
+        )
 
 
 _STATE_SECTIONS = ("vehicle_state", "charge_state", "climate_state", "drive_state")

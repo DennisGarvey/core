@@ -16,8 +16,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
 from .const import TessieChargeStates, TessieState
-from .entity import TessieEnergyEntity, TessieEntity
-from .helpers import charge_state_to_option
+from .entity import TessieEnergyEntity, TessieEntity, TessieStreamField
+from .helpers import (
+    charge_state_to_option,
+    stream_bool,
+    stream_charge_state,
+    stream_charging_cable,
+    stream_window,
+)
 from .models import TessieEnergyData, TessieVehicleData
 
 PARALLEL_UPDATES = 0
@@ -28,6 +34,7 @@ class TessieBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Describes Tessie binary sensor entity."""
 
     is_on: Callable[..., bool] = lambda x: x
+    stream_field: TessieStreamField | None = None
 
 
 VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
@@ -40,6 +47,7 @@ VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
         key="climate_state_battery_heater",
         device_class=BinarySensorDeviceClass.HEAT,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("BatteryHeaterOn", stream_bool),
     ),
     TessieBinarySensorEntityDescription(
         key="charge_state_charging_state",
@@ -48,14 +56,20 @@ VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
             charge_state_to_option(value) == TessieChargeStates["Charging"]
         ),
         entity_registry_enabled_default=False,
+        stream_field=TessieStreamField("DetailedChargeState", stream_charge_state),
     ),
     TessieBinarySensorEntityDescription(
         key="charge_state_preconditioning_enabled",
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("PreconditioningEnabled", stream_bool),
     ),
     TessieBinarySensorEntityDescription(
         key="charge_state_scheduled_charging_pending",
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField(
+            "ScheduledChargingMode",
+            lambda v: v not in ("Off", "ScheduledChargingModeOff"),
+        ),
     ),
     TessieBinarySensorEntityDescription(
         key="charge_state_trip_charging",
@@ -66,18 +80,22 @@ VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
         is_on=lambda x: x != "<invalid>",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        stream_field=TessieStreamField("ChargingCableType", stream_charging_cable),
     ),
     TessieBinarySensorEntityDescription(
         key="climate_state_auto_seat_climate_left",
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("AutoSeatClimateLeft", stream_bool),
     ),
     TessieBinarySensorEntityDescription(
         key="climate_state_auto_seat_climate_right",
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("AutoSeatClimateRight", stream_bool),
     ),
     TessieBinarySensorEntityDescription(
         key="climate_state_auto_steering_wheel_heat",
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("HvacSteeringWheelHeatAuto", stream_bool),
     ),
     TessieBinarySensorEntityDescription(
         key="climate_state_cabin_overheat_protection",
@@ -85,6 +103,14 @@ VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
         is_on=lambda x: x == "On",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        stream_field=TessieStreamField(
+            "CabinOverheatProtectionMode",
+            lambda v: (
+                v.removeprefix("CabinOverheatProtectionModeState")
+                if isinstance(v, str)
+                else None
+            ),
+        ),
     ),
     TessieBinarySensorEntityDescription(
         key="climate_state_cabin_overheat_protection_actively_cooling",
@@ -125,41 +151,80 @@ VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
         key="vehicle_state_fd_window",
         device_class=BinarySensorDeviceClass.WINDOW,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("FdWindow", stream_window),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_fp_window",
         device_class=BinarySensorDeviceClass.WINDOW,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("FpWindow", stream_window),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_rd_window",
         device_class=BinarySensorDeviceClass.WINDOW,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("RdWindow", stream_window),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_rp_window",
         device_class=BinarySensorDeviceClass.WINDOW,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("RpWindow", stream_window),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_df",
         device_class=BinarySensorDeviceClass.DOOR,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("DoorState", stream_bool, member="DriverFront"),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_dr",
         device_class=BinarySensorDeviceClass.DOOR,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("DoorState", stream_bool, member="DriverRear"),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_pf",
         device_class=BinarySensorDeviceClass.DOOR,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField(
+            "DoorState", stream_bool, member="PassengerFront"
+        ),
     ),
     TessieBinarySensorEntityDescription(
         key="vehicle_state_pr",
         device_class=BinarySensorDeviceClass.DOOR,
         entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField(
+            "DoorState", stream_bool, member="PassengerRear"
+        ),
+    ),
+    TessieBinarySensorEntityDescription(
+        key="driver_seat_occupied",
+        device_class=BinarySensorDeviceClass.OCCUPANCY,
+        stream_field=TessieStreamField(
+            "DriverSeatOccupied", stream_bool, stream_only=True
+        ),
+    ),
+    TessieBinarySensorEntityDescription(
+        key="vehicle_state_homelink_nearby",
+        stream_field=TessieStreamField("HomelinkNearby", stream_bool, optional=True),
+    ),
+    TessieBinarySensorEntityDescription(
+        key="charge_state_fast_charger_present",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("FastChargerPresent", stream_bool),
+    ),
+    TessieBinarySensorEntityDescription(
+        key="vehicle_state_pin_to_drive_enabled",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("PinToDriveEnabled", stream_bool, optional=True),
+    ),
+    TessieBinarySensorEntityDescription(
+        key="vehicle_state_speed_limit_mode_active",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        stream_field=TessieStreamField("SpeedLimitMode", stream_bool),
     ),
 )
 
@@ -195,6 +260,8 @@ async def async_setup_entry(
                 TessieBinarySensorEntity(vehicle, description)
                 for vehicle in entry.runtime_data.vehicles
                 for description in VEHICLE_DESCRIPTIONS
+                if not description.stream_field
+                or description.stream_field.can_create(vehicle, description.key)
             ),
             (
                 TessieEnergyLiveBinarySensorEntity(energy, description)
@@ -222,13 +289,25 @@ class TessieBinarySensorEntity(TessieEntity, BinarySensorEntity):
         description: TessieBinarySensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(vehicle, description.key)
+        super().__init__(
+            vehicle,
+            description.key,
+            stream_fields={description.key: description.stream_field}
+            if description.stream_field
+            else None,
+        )
         self.entity_description = description
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return the state of the binary sensor."""
+        if (
+            self._value is None
+            and self.entity_description.stream_field
+            and self.entity_description.stream_field.supported(self.vehicle)
+        ):
+            return None
         return self.entity_description.is_on(self._value)
 
 

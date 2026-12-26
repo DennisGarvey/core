@@ -86,3 +86,11 @@ def stream_charge_state(value: Any) -> str | None:
         if state in TessieChargeStates:
             return state
     return None
+
+
+def stream_charging_cable(value: Any) -> str | None:
+    """Map charging cable telemetry to the vehicle API's cable type."""
+    if not isinstance(value, str):
+        return None
+    cable = value.removeprefix("CableType")
+    return "<invalid>" if cable == "Invalid" else cable
