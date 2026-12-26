@@ -62,7 +62,21 @@ PLATFORMS = [
 
 _LOGGER = logging.getLogger(__name__)
 
-SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset({"Locked", "ChargePortLatch"})
+SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
+    {
+        "ChargePortLatch",
+        "Locked",
+        "MediaAudioVolume",
+        "MediaNowPlayingAlbum",
+        "MediaNowPlayingArtist",
+        "MediaNowPlayingDuration",
+        "MediaNowPlayingElapsed",
+        "MediaNowPlayingStation",
+        "MediaNowPlayingTitle",
+        "MediaPlaybackSource",
+        "MediaPlaybackStatus",
+    }
+)
 TELEMETRY_CONFIG_TIMEOUT = 10
 
 type TessieConfigEntry = ConfigEntry[TessieData]
