@@ -62,3 +62,18 @@ async def handle_legacy_command(command: Awaitable[dict[str, Any]], name: str) -
             translation_key=translation_key,
             translation_placeholders={"name": name, "message": reason},
         )
+
+
+def stream_window(value: Any) -> bool | None:
+    """Convert a window state to the open flag used by /state."""
+    if not isinstance(value, str):
+        return None
+    state = value.removeprefix("WindowState")
+    if state in ("Opened", "PartiallyOpen", "Vented", "Open"):
+        return True
+    return False if state == "Closed" else None
+
+
+def stream_bool(value: Any) -> bool | None:
+    """Accept boolean telemetry values, including false."""
+    return value if isinstance(value, bool) else None

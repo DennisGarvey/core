@@ -64,8 +64,12 @@ _LOGGER = logging.getLogger(__name__)
 
 SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
     {
+        "ChargePortDoorOpen",
         "ChargePortLatch",
         "DestinationLocation",
+        "DoorState",
+        "FdWindow",
+        "FpWindow",
         "GpsHeading",
         "Location",
         "Locked",
@@ -78,6 +82,8 @@ SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
         "MediaNowPlayingTitle",
         "MediaPlaybackSource",
         "MediaPlaybackStatus",
+        "RdWindow",
+        "RpWindow",
         "SoftwareUpdateAvailable",
         "SoftwareUpdateInProgress",
         "SoftwareUpdateInstallationPercentComplete",
