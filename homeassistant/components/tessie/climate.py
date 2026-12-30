@@ -17,11 +17,42 @@ from . import TessieConfigEntry
 from .const import TessieClimateKeeper
 from .entity import TessieEntity
 from .models import TessieVehicleData
+from .telemetry import TessieStreamField, stream_round
 
 PARALLEL_UPDATES = 0
 
 # FanOnly currently not supported by upstream library
 COP_MODES = {"Off": HVACMode.OFF, "On": HVACMode.COOL}
+
+
+HVAC_POWER_ON_VALUES = frozenset(
+    {
+        "HvacPowerStateOn",
+        "HvacPowerStatePrecondition",
+        "HvacPowerStateOverheatProtect",
+        "On",
+        "Precondition",
+        "OverheatProtect",
+    }
+)
+
+CLIMATE_KEEPER_STREAM_MAP = {
+    "ClimateKeeperModeStateOff": TessieClimateKeeper.OFF,
+    "ClimateKeeperModeStateOn": TessieClimateKeeper.ON,
+    "ClimateKeeperModeStateDog": TessieClimateKeeper.DOG,
+    "ClimateKeeperModeStateParty": TessieClimateKeeper.CAMP,
+    "Off": TessieClimateKeeper.OFF,
+    "On": TessieClimateKeeper.ON,
+    "Dog": TessieClimateKeeper.DOG,
+    "Party": TessieClimateKeeper.CAMP,
+}
+
+
+def _hvac_power(value: str) -> bool | None:
+    """Map active HVAC modes to Tessie's climate power flag."""
+    if value in HVAC_POWER_ON_VALUES:
+        return True
+    return False if value in ("Off", "HvacPowerStateOff") else None
 
 
 async def async_setup_entry(
@@ -69,13 +100,38 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
         vehicle: TessieVehicleData,
     ) -> None:
         """Initialize the Climate entity."""
-        super().__init__(vehicle, "primary")
+        super().__init__(
+            vehicle,
+            "primary",
+            "climate_state_is_climate_on",
+            stream_fields={
+                "climate_state_is_climate_on": TessieStreamField(
+                    "HvacPower", _hvac_power
+                ),
+                "climate_state_driver_temp_setting": TessieStreamField(
+                    "HvacLeftTemperatureRequest",
+                    lambda value: stream_round(value, 1),
+                ),
+                "climate_state_inside_temp": TessieStreamField(
+                    "InsideTemp",
+                    lambda value: stream_round(value, 1),
+                    nullable=True,
+                ),
+                "climate_state_climate_keeper_mode": TessieStreamField(
+                    "ClimateKeeperMode", CLIMATE_KEEPER_STREAM_MAP.get
+                ),
+                "climate_state_min_avail_temp": TessieStreamField(None),
+                "climate_state_max_avail_temp": TessieStreamField(None),
+            },
+        )
 
     @property
     @override
     def hvac_mode(self) -> HVACMode | None:
         """Return hvac operation ie. heat, cool mode."""
-        if self.get("climate_state_is_climate_on"):
+        if (power := self._value) is None:
+            return None
+        if power:
             return HVACMode.HEAT_COOL
         return HVACMode.OFF
 
@@ -113,7 +169,8 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     async def async_turn_on(self) -> None:
         """Set the climate state to on."""
         await self.run(
-            self.api.start_climate(), updates={"climate_state_is_climate_on": True}
+            self.api.start_climate(),
+            updates={"climate_state_is_climate_on": True},
         )
 
     @override
@@ -178,7 +235,20 @@ class TessieCabinOverheatProtectionClimateEntity(TessieEntity, ClimateEntity):
         vehicle: TessieVehicleData,
     ) -> None:
         """Initialize the cabin overheat protection climate entity."""
-        super().__init__(vehicle, "climate_state_cabin_overheat_protection")
+        super().__init__(
+            vehicle,
+            "climate_state_cabin_overheat_protection",
+            stream_fields={
+                "climate_state_cabin_overheat_protection": TessieStreamField(
+                    "CabinOverheatProtectionMode",
+                    lambda value: (
+                        value.removeprefix("CabinOverheatProtectionModeState")
+                        if isinstance(value, str)
+                        else None
+                    ),
+                ),
+            },
+        )
 
     @property
     @override
