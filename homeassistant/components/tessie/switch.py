@@ -19,43 +19,105 @@ from homeassistant.helpers.typing import StateType
 from . import TessieConfigEntry
 from .const import TessieChargeStates
 from .entity import TessieEnergyEntity, TessieEntity
-from .helpers import charge_state_to_option, handle_command
+from .helpers import (
+    charge_state_to_option,
+    handle_command,
+    stream_bool,
+    stream_charge_state,
+)
 from .models import TessieEnergyData, TessieVehicleData
+from .telemetry import TessieStreamField
 
 
 @dataclass(frozen=True, kw_only=True)
 class TessieSwitchEntityDescription(SwitchEntityDescription):
     """Describes Tessie Switch entity."""
 
+    stream_field: TessieStreamField
     on_func: Callable[[Vehicle], Awaitable[dict[str, Any]]]
     off_func: Callable[[Vehicle], Awaitable[dict[str, Any]]]
     value_func: Callable[[StateType], bool] = bool
     unique_id: str | None = None
 
 
+def _switch_state(
+    value: Any,
+    prefix: str,
+    enabled: tuple[str, ...],
+    disabled: tuple[str, ...] = ("Off",),
+) -> bool | None:
+    """Only interpret known modes as enabled or disabled."""
+    if isinstance(value, bool):
+        return value
+    if not isinstance(value, str):
+        return False if value == 0 else None
+    mode = value.removeprefix(prefix)
+    if mode in enabled:
+        return True
+    return False if mode in disabled else None
+
+
+def _wheel_heat(value: Any) -> bool | None:
+    """Accept integer heat levels and named modes."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return None if value < 0 else value > 0
+    if isinstance(value, float):
+        if not value.is_integer():
+            return None
+        return _wheel_heat(int(value))
+    if isinstance(value, str):
+        if value.isdigit():
+            return int(value) > 0
+        return _switch_state(value, "StwHeatLevel", ("Low", "High"))
+    return None
+
+
 DESCRIPTIONS: tuple[TessieSwitchEntityDescription, ...] = (
     TessieSwitchEntityDescription(
         key="climate_state_defrost_mode",
+        stream_field=TessieStreamField(
+            "DefrostMode",
+            lambda v: _switch_state(
+                v,
+                "DefrostModeState",
+                ("Normal", "Max"),
+                ("Off", "AutoDefog"),
+            ),
+        ),
         on_func=lambda api: api.start_max_defrost(),
         off_func=lambda api: api.stop_max_defrost(),
     ),
     TessieSwitchEntityDescription(
         key="vehicle_state_sentry_mode",
+        stream_field=TessieStreamField(
+            "SentryMode",
+            lambda v: _switch_state(
+                v, "SentryModeState", ("Idle", "Armed", "Aware", "Panic", "Quiet")
+            ),
+        ),
         on_func=lambda api: api.enable_sentry(),
         off_func=lambda api: api.disable_sentry(),
     ),
     TessieSwitchEntityDescription(
         key="vehicle_state_valet_mode",
+        stream_field=TessieStreamField("ValetModeEnabled", stream_bool),
         on_func=lambda api: api.enable_valet(),
         off_func=lambda api: api.disable_valet(),
     ),
     TessieSwitchEntityDescription(
         key="climate_state_steering_wheel_heater",
+        stream_field=TessieStreamField(
+            "HvacSteeringWheelHeatLevel",
+            _wheel_heat,
+        ),
         on_func=lambda api: api.start_steering_wheel_heater(),
         off_func=lambda api: api.stop_steering_wheel_heater(),
     ),
     TessieSwitchEntityDescription(
         key="charge_state_charging_state",
+        stream_field=TessieStreamField("DetailedChargeState", stream_charge_state),
         unique_id="charge_state_charge_enable_request",
         on_func=lambda api: api.start_charging(),
         off_func=lambda api: api.stop_charging(),
@@ -112,14 +174,20 @@ class TessieSwitchEntity(TessieEntity, SwitchEntity):
     ) -> None:
         """Initialize the Switch."""
         self.entity_description = description
-        super().__init__(vehicle, description.key)
+        super().__init__(
+            vehicle,
+            description.key,
+            stream_fields={description.key: description.stream_field},
+        )
         if description.unique_id:
             self._attr_unique_id = f"{vehicle.vin}-{description.unique_id}"
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return the state of the Switch."""
+        if self._value is None:
+            return None
         return self.entity_description.value_func(self._value)
 
     @override

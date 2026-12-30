@@ -1,7 +1,7 @@
 """Test the Tessie switch platform."""
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -9,7 +9,7 @@ from tesla_fleet_api.exceptions import UnsupportedVehicle
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.tessie.switch import DESCRIPTIONS
-from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -261,3 +261,157 @@ async def test_vehicle_switch_errors(
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == translation_key
     assert hass.states.get(entity_id).state == initial_state
+
+
+async def test_streaming_switches(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test vehicle switches updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "DefrostMode": {"interval_seconds": 1},
+                "SentryMode": {"interval_seconds": 1},
+                "ValetModeEnabled": {"interval_seconds": 1},
+                "HvacSteeringWheelHeatLevel": {"interval_seconds": 1},
+                "DetailedChargeState": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.SWITCH])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {
+                    "key": "SentryMode",
+                    "value": {"sentryModeStateValue": "SentryModeStateOff"},
+                },
+                {"key": "ValetModeEnabled", "value": {"booleanValue": True}},
+                {
+                    "key": "DetailedChargeState",
+                    "value": {
+                        "detailedChargeStateValue": "DetailedChargeStateCharging"
+                    },
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.test_sentry_mode").state == STATE_OFF
+    assert hass.states.get("switch.test_valet_mode").state == STATE_ON
+    assert hass.states.get("switch.test_charge").state == STATE_ON
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {
+                    "key": "DefrostMode",
+                    "value": {"defrostModeValue": "DefrostModeStateMax"},
+                },
+                {
+                    "key": "SentryMode",
+                    "value": {"sentryModeStateValue": "SentryModeStateArmed"},
+                },
+                {"key": "HvacSteeringWheelHeatLevel", "value": {"intValue": 3}},
+            ]
+        }
+    )
+    assert hass.states.get("switch.test_defrost_mode").state == STATE_ON
+    assert hass.states.get("switch.test_sentry_mode").state == STATE_ON
+    assert hass.states.get("switch.test_steering_wheel_heater").state == STATE_ON
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {
+                    "key": "DefrostMode",
+                    "value": {"defrostModeValue": "DefrostModeStateAutoDefog"},
+                },
+                {"key": "HvacSteeringWheelHeatLevel", "value": {"intValue": 4}},
+            ]
+        }
+    )
+    assert hass.states.get("switch.test_defrost_mode").state == STATE_OFF
+    assert hass.states.get("switch.test_steering_wheel_heater").state == STATE_ON
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {
+                    "key": "DefrostMode",
+                    "value": {"defrostModeValue": "DefrostModeStateNormal"},
+                },
+                {"key": "HvacSteeringWheelHeatLevel", "value": {"stringValue": "4"}},
+            ]
+        }
+    )
+    assert hass.states.get("switch.test_defrost_mode").state == STATE_ON
+    assert hass.states.get("switch.test_steering_wheel_heater").state == STATE_ON
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {
+                    "key": "DefrostMode",
+                    "value": {"defrostModeValue": "DefrostModeStateUnknown"},
+                },
+                {
+                    "key": "SentryMode",
+                    "value": {"sentryModeStateValue": "SentryModeStateUnknown"},
+                },
+                {
+                    "key": "HvacSteeringWheelHeatLevel",
+                    "value": {"stringValue": "Unknown"},
+                },
+            ]
+        }
+    )
+    assert hass.states.get("switch.test_defrost_mode").state == STATE_UNKNOWN
+    assert hass.states.get("switch.test_sentry_mode").state == STATE_UNKNOWN
+    assert hass.states.get("switch.test_steering_wheel_heater").state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_state"),
+    [
+        pytest.param({"intValue": 0}, STATE_OFF, id="off"),
+        pytest.param({"intValue": 4}, STATE_ON, id="level_four"),
+        pytest.param({"stringValue": "0"}, STATE_OFF, id="string_off"),
+        pytest.param({"stringValue": "4"}, STATE_ON, id="string_level_four"),
+        pytest.param({"stringValue": "Low"}, STATE_ON, id="low"),
+        pytest.param({"stringValue": "Off"}, STATE_OFF, id="off_mode"),
+        pytest.param({"intValue": -1}, STATE_UNKNOWN, id="negative"),
+        pytest.param({"doubleValue": 3.5}, STATE_UNKNOWN, id="fractional"),
+        pytest.param({"stringValue": "SNA"}, STATE_UNKNOWN, id="signal_unavailable"),
+    ],
+)
+async def test_streaming_steering_wheel_heat_levels(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    value: dict[str, Any],
+    expected_state: str,
+) -> None:
+    """Test steering wheel heater levels and unknown values."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"HvacSteeringWheelHeatLevel": {"interval_seconds": 1}}},
+    }
+    entry = await setup_platform(hass, [Platform.SWITCH])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    stream.handle_message(
+        {
+            "data": [
+                {"key": "HvacSteeringWheelHeatLevel", "value": value},
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.test_steering_wheel_heater").state == expected_state
