@@ -82,3 +82,11 @@ def stream_charge_state(value: Any) -> str | None:
         if state in TessieChargeStates:
             return state
     return None
+
+
+def stream_charger_type(value: Any) -> str | None:
+    """Normalize cable and fast charger types to the cached vehicle format."""
+    if not isinstance(value, str):
+        return None
+    kind = value.removeprefix("CableType").removeprefix("FastCharger")
+    return "<invalid>" if kind in ("Invalid", "Unknown", "SNA") else kind

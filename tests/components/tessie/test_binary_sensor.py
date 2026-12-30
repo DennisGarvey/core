@@ -1,15 +1,33 @@
 """Test the Tessie binary sensor platform."""
 
+from copy import deepcopy
+from datetime import timedelta
+from unittest.mock import AsyncMock
+
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.tessie.binary_sensor import VEHICLE_DESCRIPTIONS
-from homeassistant.const import Platform
+from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import StateType
 
-from .common import assert_entities, setup_platform
+from .common import (
+    TEST_STATE_OF_ALL_VEHICLES,
+    assert_entities,
+    set_stream_connected,
+    setup_platform,
+)
 
 
 @pytest.mark.parametrize(
@@ -41,3 +59,190 @@ async def test_binary_sensors(
     entry = await setup_platform(hass, [Platform.BINARY_SENSOR])
 
     assert_entities(hass, entry.entry_id, entity_registry, snapshot)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_streaming_binary_sensors(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test vehicle binary sensors updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "BatteryHeaterOn": {"interval_seconds": 1},
+                "HvacSteeringWheelHeatAuto": {"interval_seconds": 1},
+                "FdWindow": {"interval_seconds": 1},
+                "DoorState": {"interval_seconds": 1},
+                "DriverSeatOccupied": {"interval_seconds": 1},
+                "HomelinkNearby": {"interval_seconds": 1},
+                "FastChargerPresent": {"interval_seconds": 1},
+                "PinToDriveEnabled": {"interval_seconds": 1},
+                "SpeedLimitMode": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.BINARY_SENSOR])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {"key": "BatteryHeaterOn", "value": {"booleanValue": True}},
+                {"key": "HvacSteeringWheelHeatAuto", "value": {"booleanValue": True}},
+                {"key": "FdWindow", "value": {"windowStateValue": "WindowStateOpened"}},
+                {
+                    "key": "DoorState",
+                    "value": {
+                        "doorValue": {"DriverFront": True, "PassengerFront": False}
+                    },
+                },
+                {"key": "DriverSeatOccupied", "value": {"booleanValue": True}},
+                {"key": "HomelinkNearby", "value": {"booleanValue": True}},
+                {"key": "FastChargerPresent", "value": {"booleanValue": True}},
+                {"key": "PinToDriveEnabled", "value": {"booleanValue": True}},
+                {"key": "SpeedLimitMode", "value": {"booleanValue": True}},
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("binary_sensor.test_battery_heater").state == STATE_ON
+    assert (
+        hass.states.get("binary_sensor.test_auto_steering_wheel_heater").state
+        == STATE_ON
+    )
+    assert hass.states.get("binary_sensor.test_front_driver_window").state == STATE_ON
+    assert hass.states.get("binary_sensor.test_front_driver_door").state == STATE_ON
+    assert hass.states.get("binary_sensor.test_front_passenger_door").state == STATE_OFF
+    assert hass.states.get("binary_sensor.test_driver_seat_occupied").state == STATE_ON
+    assert hass.states.get("binary_sensor.test_homelink_nearby").state == STATE_ON
+    assert hass.states.get("binary_sensor.test_fast_charger").state == STATE_ON
+    assert hass.states.get("binary_sensor.test_pin_to_drive").state == STATE_ON
+    assert hass.states.get("binary_sensor.test_speed_limit_mode").state == STATE_ON
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_driver_occupancy_after_disconnect(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Stream-only occupancy requires a new reading after a prolonged outage."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"DriverSeatOccupied": {"interval_seconds": 1}}},
+    }
+    entry = await setup_platform(hass, [Platform.BINARY_SENSOR])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    entity_id = "binary_sensor.test_driver_seat_occupied"
+    set_stream_connected(stream, True)
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    stream.handle_message(
+        {
+            "isResend": True,
+            "data": [{"key": "DriverSeatOccupied", "value": {"booleanValue": False}}],
+        }
+    )
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    stream.handle_message(
+        {
+            "createdAt": "2026-01-01T00:00:00Z",
+            "data": [{"key": "DriverSeatOccupied", "value": {"booleanValue": True}}],
+        }
+    )
+    set_stream_connected(stream, False)
+    assert hass.states.get(entity_id).state == STATE_ON
+    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    mock_get_state.reset_mock()
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    stream.handle_message(
+        {
+            "createdAt": "2026-01-01T00:02:00Z",
+            "data": [{"key": "DriverSeatOccupied", "value": {"booleanValue": False}}],
+        }
+    )
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+@pytest.mark.parametrize("cable", ["CableTypeUnknown", "CableTypeSNA"])
+async def test_charging_status(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    cable: str,
+) -> None:
+    """Use the pending flag independently of the selected charging schedule."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "ChargingCableType": {"interval_seconds": 1},
+                "ScheduledChargingMode": {"interval_seconds": 1},
+                "ScheduledChargingPending": {"interval_seconds": 1},
+            }
+        },
+    }
+    entry = await setup_platform(hass, [Platform.BINARY_SENSOR])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    stream.handle_message(
+        {
+            "data": [
+                {
+                    "key": "ChargingCableType",
+                    "value": {"cableTypeValue": "CableTypeIEC"},
+                },
+                {"key": "ScheduledChargingPending", "value": {"booleanValue": True}},
+            ]
+        }
+    )
+    assert hass.states.get("binary_sensor.test_charge_cable").state == STATE_ON
+    assert (
+        hass.states.get("binary_sensor.test_scheduled_charging_pending").state
+        == STATE_ON
+    )
+    stream.handle_message(
+        {
+            "data": [
+                {"key": "ChargingCableType", "value": {"cableTypeValue": cable}},
+                {
+                    "key": "ScheduledChargingMode",
+                    "value": {
+                        "scheduledChargingModeValue": "ScheduledChargingModeStartAt"
+                    },
+                },
+                {"key": "ScheduledChargingPending", "value": {"booleanValue": False}},
+            ]
+        }
+    )
+    assert hass.states.get("binary_sensor.test_charge_cable").state == STATE_OFF
+    assert (
+        hass.states.get("binary_sensor.test_scheduled_charging_pending").state
+        == STATE_OFF
+    )
+
+
+async def test_optional_diagnostics_from_cache(
+    hass: HomeAssistant, mock_get_state_of_all_vehicles: AsyncMock
+) -> None:
+    """Expose optional flags only when the cached vehicle reports them."""
+    vehicles = deepcopy(TEST_STATE_OF_ALL_VEHICLES)
+    vehicles["results"][0]["last_state"]["vehicle_state"]["pin_to_drive_enabled"] = (
+        False
+    )
+    mock_get_state_of_all_vehicles.return_value = vehicles
+    await setup_platform(hass, [Platform.BINARY_SENSOR])
+    assert hass.states.get("binary_sensor.test_pin_to_drive").state == STATE_OFF
+    assert hass.states.get("binary_sensor.test_homelink_nearby") is None
