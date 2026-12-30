@@ -2,16 +2,21 @@
 
 from copy import deepcopy
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.media_player import MediaPlayerState
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
+    MediaPlayerState,
+)
 from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -158,6 +163,82 @@ async def test_streaming_media_player(
     assert state.attributes["volume_level"] == pytest.approx(0.3, abs=0.01)
     assert state.attributes["media_duration"] == 240
     assert state.attributes["media_position"] == 60
+
+    entity_id = "media_player.test_media_player"
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.adjust_volume",
+        new_callable=AsyncMock,
+        return_value={"response": {"result": True}},
+    ) as mock_vol:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: [entity_id],
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
+            },
+            blocking=True,
+        )
+        mock_vol.assert_awaited_once_with(pytest.approx(0.5 * 31 / 3))
+    assert hass.states.get(entity_id).attributes["volume_level"] == pytest.approx(0.5)
+
+    # Advance time while playing, then pause — playhead freezes instead of snapping back
+    freezer.tick(timedelta(seconds=15))
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.media_toggle_playback",
+        new_callable=AsyncMock,
+        return_value={"response": {"result": True}},
+    ) as mock_toggle:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_PAUSE,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+        mock_toggle.assert_awaited_once_with()
+    paused_state = hass.states.get(entity_id)
+    assert paused_state is not None
+    assert paused_state.state == MediaPlayerState.PAUSED
+    assert paused_state.attributes["media_position"] == pytest.approx(75, abs=1.0)
+
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.media_toggle_playback",
+        return_value={"response": {"result": True}},
+    ) as mock_play:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_PLAY,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+        mock_play.assert_awaited_once_with()
+    assert hass.states.get(entity_id).state == MediaPlayerState.PLAYING
+
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.media_next_track",
+        new_callable=AsyncMock,
+        return_value={"response": {"result": True}},
+    ) as mock_next:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+        mock_next.assert_awaited_once_with()
+
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.media_prev_track",
+        new_callable=AsyncMock,
+        return_value={"response": {"result": True}},
+    ) as mock_prev:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+        mock_prev.assert_awaited_once_with()
 
 
 async def test_media_partial_telemetry(
