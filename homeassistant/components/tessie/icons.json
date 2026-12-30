@@ -261,6 +261,9 @@
       "charge_state_energy_remaining": {
         "default": "mdi:battery-medium"
       },
+      "charge_state_fast_charger_type": {
+        "default": "mdi:ev-plug-tesla"
+      },
       "charge_state_minutes_to_full_charge": {
         "default": "mdi:clock-end"
       },
@@ -291,6 +294,9 @@
       "grid_services_power": {
         "default": "mdi:transmission-tower"
       },
+      "lifetime_energy_charged": {
+        "default": "mdi:battery-charging-100"
+      },
       "lifetime_energy_used": {
         "default": "mdi:battery-heart-variant"
       },
@@ -303,6 +309,9 @@
       "module_temp_min": {
         "default": "mdi:thermometer-low"
       },
+      "nominal_full_pack_energy": {
+        "default": "mdi:battery-high"
+      },
       "pack_current": {
         "default": "mdi:current-dc"
       },
@@ -311,6 +320,9 @@
       },
       "phantom_drain_percent": {
         "default": "mdi:battery-minus-outline"
+      },
+      "self_driving_distance": {
+        "default": "mdi:steering"
       },
       "solar_power": {
         "default": "mdi:solar-power"
