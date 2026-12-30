@@ -1,6 +1,6 @@
 """Test the Tessie update platform."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -97,15 +97,68 @@ async def test_update_error(hass: HomeAssistant) -> None:
     assert error.value.translation_key == "command_failed"
 
 
-async def test_rejected_update(hass: HomeAssistant) -> None:
-    """A rejected command must not mark the update as installing."""
+async def test_streaming_update(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test update entity updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "Version": {"interval_seconds": 1},
+                "SoftwareUpdateAvailable": {"interval_seconds": 1},
+                "SoftwareUpdateInProgress": {"interval_seconds": 1},
+                "SoftwareUpdateVersion": {"interval_seconds": 1},
+                "SoftwareUpdateInstallationPercentComplete": {"interval_seconds": 60},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.UPDATE])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {"key": "Version", "value": {"stringValue": "2025.2.6 abc123"}},
+                {"key": "SoftwareUpdateAvailable", "value": {"booleanValue": True}},
+                {"key": "SoftwareUpdateVersion", "value": {"stringValue": "2025.8.1"}},
+                {"key": "SoftwareUpdateInProgress", "value": {"booleanValue": True}},
+                {
+                    "key": "SoftwareUpdateInstallationPercentComplete",
+                    "value": {"intValue": 42},
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("update.test_update")
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.attributes["installed_version"] == "2025.2.6"
+    assert state.attributes["latest_version"] == "2025.8.1"
+    assert state.attributes["in_progress"] is True
+    assert state.attributes["update_percentage"] == 42
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(TEST_RESPONSE_ERROR, id="tessie"),
+        pytest.param({"response": TEST_RESPONSE_ERROR}, id="fleet"),
+    ],
+)
+async def test_rejected_update(hass: HomeAssistant, result: dict[str, object]) -> None:
+    """The update must not appear in progress after a vehicle rejection."""
     await setup_platform(hass, [Platform.UPDATE])
     entity_id = "update.test_update"
-
     with (
         patch(
             "tesla_fleet_api.tessie.Vehicle.tessie_schedule_software_update",
-            return_value=TEST_RESPONSE_ERROR,
+            return_value=result,
         ),
         pytest.raises(HomeAssistantError) as error,
     ):
