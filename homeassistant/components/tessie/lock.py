@@ -49,14 +49,12 @@ class TessieLockEntity(TessieEntity, LockEntity):
     @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Set new value."""
-        await self.run(self.api.lock())
-        self.set((self.key, True))
+        await self.run(self.api.lock(), updates={self.key: True})
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Set new value."""
-        await self.run(self.api.unlock())
-        self.set((self.key, False))
+        await self.run(self.api.unlock(), updates={self.key: False})
 
 
 class TessieCableLockEntity(TessieEntity, LockEntity):
@@ -86,5 +84,7 @@ class TessieCableLockEntity(TessieEntity, LockEntity):
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock charge cable lock."""
-        await self.run(self.api.open_charge_port())
-        self.set((self.key, TessieChargeCableLockStates.DISENGAGED))
+        await self.run(
+            self.api.open_charge_port(),
+            updates={self.key: TessieChargeCableLockStates.DISENGAGED},
+        )

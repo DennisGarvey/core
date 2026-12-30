@@ -174,9 +174,11 @@ class TessieNumberEntity(TessieEntity, NumberEntity):
             if is_speed and self.unit_of_measurement != self.native_unit_of_measurement
             else int(value)
         )
-        await self.run(self.entity_description.func(self.api, value))
-        # Home Assistant uses the native decimal places when converting units.
-        self.set((self.key, float(value) if is_speed else value))
+        await self.run(
+            self.entity_description.func(self.api, value),
+            # Home Assistant uses the native decimal places when converting units.
+            updates={self.key: float(value) if is_speed else value},
+        )
 
 
 class TessieEnergyInfoNumberSensorEntity(TessieEnergyEntity, NumberEntity):

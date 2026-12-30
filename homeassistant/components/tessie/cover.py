@@ -74,23 +74,27 @@ class TessieWindowEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open windows."""
-        await self.run(self.api.vent_windows())
-        self.set(
-            ("vehicle_state_fd_window", TessieCoverStates.OPEN),
-            ("vehicle_state_fp_window", TessieCoverStates.OPEN),
-            ("vehicle_state_rd_window", TessieCoverStates.OPEN),
-            ("vehicle_state_rp_window", TessieCoverStates.OPEN),
+        await self.run(
+            self.api.vent_windows(),
+            updates={
+                "vehicle_state_fd_window": TessieCoverStates.OPEN,
+                "vehicle_state_fp_window": TessieCoverStates.OPEN,
+                "vehicle_state_rd_window": TessieCoverStates.OPEN,
+                "vehicle_state_rp_window": TessieCoverStates.OPEN,
+            },
         )
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close windows."""
-        await self.run(self.api.close_windows())
-        self.set(
-            ("vehicle_state_fd_window", TessieCoverStates.CLOSED),
-            ("vehicle_state_fp_window", TessieCoverStates.CLOSED),
-            ("vehicle_state_rd_window", TessieCoverStates.CLOSED),
-            ("vehicle_state_rp_window", TessieCoverStates.CLOSED),
+        await self.run(
+            self.api.close_windows(),
+            updates={
+                "vehicle_state_fd_window": TessieCoverStates.CLOSED,
+                "vehicle_state_fp_window": TessieCoverStates.CLOSED,
+                "vehicle_state_rd_window": TessieCoverStates.CLOSED,
+                "vehicle_state_rp_window": TessieCoverStates.CLOSED,
+            },
         )
 
 
@@ -113,14 +117,12 @@ class TessieChargePortEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open windows."""
-        await self.run(self.api.open_charge_port())
-        self.set((self.key, True))
+        await self.run(self.api.open_charge_port(), updates={self.key: True})
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close windows."""
-        await self.run(self.api.close_charge_port())
-        self.set((self.key, False))
+        await self.run(self.api.close_charge_port(), updates={self.key: False})
 
 
 class TessieFrontTrunkEntity(TessieEntity, CoverEntity):
@@ -142,8 +144,9 @@ class TessieFrontTrunkEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open front trunk."""
-        await self.run(self.api.open_front_trunk())
-        self.set((self.key, TessieCoverStates.OPEN))
+        await self.run(
+            self.api.open_front_trunk(), updates={self.key: TessieCoverStates.OPEN}
+        )
 
 
 class TessieRearTrunkEntity(TessieEntity, CoverEntity):
@@ -165,14 +168,16 @@ class TessieRearTrunkEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open rear trunk."""
-        await self.run(self.api.open_rear_trunk())
-        self.set((self.key, TessieCoverStates.OPEN))
+        await self.run(
+            self.api.open_rear_trunk(), updates={self.key: TessieCoverStates.OPEN}
+        )
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close rear trunk."""
-        await self.run(self.api.close_rear_trunk())
-        self.set((self.key, TessieCoverStates.CLOSED))
+        await self.run(
+            self.api.close_rear_trunk(), updates={self.key: TessieCoverStates.CLOSED}
+        )
 
 
 class TessieSunroofEntity(TessieEntity, CoverEntity):
@@ -200,11 +205,13 @@ class TessieSunroofEntity(TessieEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open sunroof."""
-        await self.run(self.api.vent_sunroof())
-        self.set((self.key, TessieCoverStates.OPEN))
+        await self.run(
+            self.api.vent_sunroof(), updates={self.key: TessieCoverStates.OPEN}
+        )
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close sunroof."""
-        await self.run(self.api.close_sunroof())
-        self.set((self.key, TessieCoverStates.CLOSED))
+        await self.run(
+            self.api.close_sunroof(), updates={self.key: TessieCoverStates.CLOSED}
+        )
