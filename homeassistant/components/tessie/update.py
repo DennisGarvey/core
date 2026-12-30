@@ -102,7 +102,9 @@ class TessieUpdateEntity(TessieEntity, UpdateEntity):
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
         """Install an update."""
-        await self.run(self.api.tessie_schedule_software_update(in_seconds=0))
-        self.set(
-            ("vehicle_state_software_update_status", TessieUpdateStatus.INSTALLING)
+        await self.run(
+            self.api.tessie_schedule_software_update(in_seconds=0),
+            updates={
+                "vehicle_state_software_update_status": TessieUpdateStatus.INSTALLING
+            },
         )

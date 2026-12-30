@@ -86,17 +86,19 @@ class TessieEntity(TessieBaseEntity):
 
         super().__init__(vehicle.data_coordinator, key, data_key)
 
-    def set(self, *args: Any) -> None:
-        """Set a value in coordinator data."""
-        for key, value in args:
-            self.coordinator.data[key] = value
-        self.async_write_ha_state()
-
-    async def run(self, command: Awaitable[dict[str, Any]]) -> None:
-        """Run a vehicle command."""
+    async def run(
+        self,
+        command: Awaitable[dict[str, Any]],
+        *,
+        updates: dict[str, Any] | None = None,
+    ) -> None:
+        """Apply requested state changes only after the vehicle accepts the command."""
         await handle_vehicle_command(
             command, self.name if isinstance(self.name, str) else self.entity_id
         )
+        if updates:
+            self.coordinator.data.update(updates)
+            self.async_write_ha_state()
 
     @override
     def _async_update_attrs(self) -> None:

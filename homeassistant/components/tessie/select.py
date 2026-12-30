@@ -89,8 +89,10 @@ class TessieSeatHeaterSelectEntity(TessieEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         level = self._attr_options.index(option)
-        await self.run(self.api.set_seat_heat(seat=SEAT_HEATERS[self.key], level=level))
-        self.set((self.key, level))
+        await self.run(
+            self.api.set_seat_heat(seat=SEAT_HEATERS[self.key], level=level),
+            updates={self.key: level},
+        )
 
 
 class TessieSeatCoolerSelectEntity(TessieEntity, SelectEntity):
@@ -113,8 +115,10 @@ class TessieSeatCoolerSelectEntity(TessieEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         level = self._attr_options.index(option)
-        await self.run(self.api.set_seat_cool(seat=SEAT_COOLERS[self.key], level=level))
-        self.set((self.key, level))
+        await self.run(
+            self.api.set_seat_cool(seat=SEAT_COOLERS[self.key], level=level),
+            updates={self.key: level},
+        )
 
 
 class TessieOperationSelectEntity(TessieEnergyEntity, SelectEntity):

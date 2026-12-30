@@ -125,14 +125,18 @@ class TessieSwitchEntity(TessieEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the Switch."""
-        await self.run(self.entity_description.on_func(self.api))
-        self.set((self.entity_description.key, True))
+        await self.run(
+            self.entity_description.on_func(self.api),
+            updates={self.entity_description.key: True},
+        )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the Switch."""
-        await self.run(self.entity_description.off_func(self.api))
-        self.set((self.entity_description.key, False))
+        await self.run(
+            self.entity_description.off_func(self.api),
+            updates={self.entity_description.key: False},
+        )
 
 
 class TessieChargeFromGridSwitchEntity(TessieEnergyEntity, SwitchEntity):
