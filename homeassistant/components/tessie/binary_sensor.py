@@ -78,7 +78,9 @@ VEHICLE_DESCRIPTIONS: tuple[TessieBinarySensorEntityDescription, ...] = (
         is_on=lambda x: x != "<invalid>",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
-        stream_field=TessieStreamField("ChargingCableType", stream_charger_type),
+        stream_field=TessieStreamField(
+            "ChargingCableType", stream_charger_type, invalid_value="<invalid>"
+        ),
     ),
     TessieBinarySensorEntityDescription(
         key="climate_state_auto_seat_climate_left",

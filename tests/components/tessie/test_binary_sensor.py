@@ -177,13 +177,20 @@ async def test_driver_occupancy_after_disconnect(
     assert hass.states.get(entity_id).state == STATE_OFF
 
 
-@pytest.mark.parametrize("cable", ["CableTypeUnknown", "CableTypeSNA"])
+@pytest.mark.parametrize(
+    "cable",
+    [
+        {"cableTypeValue": "CableTypeUnknown"},
+        {"cableTypeValue": "CableTypeSNA"},
+        {"invalid": True},
+    ],
+)
 async def test_charging_status(
     hass: HomeAssistant,
     mock_fleet_telemetry_config: AsyncMock,
-    cable: str,
+    cable: dict[str, str | bool],
 ) -> None:
-    """Use the pending flag independently of the selected charging schedule."""
+    """Handle cable disconnection and the independent scheduled charging flag."""
     mock_fleet_telemetry_config.return_value = {
         "synced": True,
         "config": {
@@ -216,7 +223,7 @@ async def test_charging_status(
     stream.handle_message(
         {
             "data": [
-                {"key": "ChargingCableType", "value": {"cableTypeValue": cable}},
+                {"key": "ChargingCableType", "value": cable},
                 {
                     "key": "ScheduledChargingMode",
                     "value": {

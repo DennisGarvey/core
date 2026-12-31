@@ -53,6 +53,7 @@ class TessieStreamField:
     optional: bool = False
     nullable: bool = False
     member: str | None = None
+    invalid_value: Any = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -158,6 +159,8 @@ class StreamValue:
             and self._is_stale(frame_ts, last_vehicle_ts)
         ):
             return False
+        if value is None:
+            value = self.field.invalid_value
         if self.field.member is not None and isinstance(value, dict):
             if self.field.member not in value:
                 return False
