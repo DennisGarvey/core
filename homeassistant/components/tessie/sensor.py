@@ -7,6 +7,7 @@ from itertools import chain
 from typing import Any, cast, override
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -97,6 +98,7 @@ class TessieSensorEntityDescription(SensorEntityDescription):
     available_fn: Callable[[StateType], bool] = lambda _: True
     ignored_variance: timedelta | None = None
     stream_field: TessieStreamField | None = None
+    restore_last_value: bool = False
 
 
 DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
@@ -526,6 +528,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.DISTANCE,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=0,
+        restore_last_value=True,
         stream_field=TessieStreamField(
             "SelfDrivingMilesSinceReset", stream_float, stream_only=True
         ),
@@ -681,7 +684,11 @@ async def async_setup_entry(
     async_add_entities(
         chain(
             (  # Add vehicles
-                TessieVehicleSensorEntity(vehicle, description)
+                (
+                    TessieRestoreSensorEntity(vehicle, description)
+                    if description.restore_last_value
+                    else TessieVehicleSensorEntity(vehicle, description)
+                )
                 for vehicle in entry.runtime_data.vehicles
                 for description in DESCRIPTIONS
                 if not description.stream_field
@@ -768,6 +775,23 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
     def available(self) -> bool:
         """Return if sensor is available."""
         return super().available and self.entity_description.available_fn(self.get())
+
+
+class TessieRestoreSensorEntity(TessieVehicleSensorEntity, RestoreSensor):
+    """Tessie sensor that restores a stream-only value until telemetry arrives."""
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Seed the native reading before subscribing to live telemetry."""
+        if (
+            (last := await self.async_get_last_sensor_data()) is not None
+            and last.native_unit_of_measurement == self.native_unit_of_measurement
+            and (value := stream_float(last.native_value)) is not None
+        ):
+            field = self._streams[self.data_key]
+            field.value = value
+            field.available = True
+        await super().async_added_to_hass()
 
 
 class TessieEnergyLiveSensorEntity(TessieEnergyEntity, SensorEntity):

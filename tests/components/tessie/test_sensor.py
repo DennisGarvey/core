@@ -6,14 +6,17 @@ from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
 from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
 from homeassistant.components.tessie.helpers import charge_state_to_option
 from homeassistant.const import STATE_UNKNOWN, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import StateType
 
@@ -305,6 +308,54 @@ async def test_streaming_sensors(
     assert float(hass.states.get("sensor.test_self_driving_distance").state) == (
         pytest.approx(412.3 * 1.609344, abs=0.01)
     )
+
+
+@pytest.mark.parametrize(
+    ("previous", "unit"), [(412.3, "mi"), (0, "mi"), (None, "mi"), (10, "km")]
+)
+async def test_restore_self_driving_distance(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    previous: float | None,
+    unit: str,
+) -> None:
+    """Restore native miles until a live update, including a reset, replaces them."""
+    entity_id = "sensor.test_self_driving_distance"
+    signal = "SelfDrivingMilesSinceReset"
+    if previous is not None:
+        mock_restore_cache_with_extra_data(
+            hass,
+            [
+                (
+                    State(
+                        entity_id,
+                        str(previous * 1.609344),
+                        {"unit_of_measurement": "km"},
+                    ),
+                    {"native_value": previous, "native_unit_of_measurement": unit},
+                )
+            ],
+        )
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {signal: {"interval_seconds": 30}}},
+    }
+    entry = await setup_platform(hass, [Platform.SENSOR])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    set_stream_connected(stream, True)
+    if previous is not None and unit == "mi":
+        assert float(hass.states.get(entity_id).state) == pytest.approx(
+            previous * 1.609344, abs=0.01
+        )
+    else:
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    stream.ingest({signal: 10})
+    assert float(hass.states.get(entity_id).state) == pytest.approx(16.09, abs=0.01)
+    stream.ingest({signal: 0})
+    assert float(hass.states.get(entity_id).state) == 0
+    stream.ingest({signal: None})
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
