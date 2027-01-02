@@ -14,7 +14,9 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import TessieConfigEntry
 from .const import TessieCoverStates
 from .entity import TessieEntity
+from .helpers import stream_bool, stream_window
 from .models import TessieVehicleData
+from .telemetry import TessieStreamField
 
 PARALLEL_UPDATES = 0
 
@@ -58,18 +60,30 @@ class TessieWindowEntity(TessieEntity, CoverEntity):
 
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the sensor."""
-        super().__init__(vehicle, "windows")
+        super().__init__(
+            vehicle,
+            "windows",
+            stream_fields={
+                "vehicle_state_fd_window": TessieStreamField("FdWindow", stream_window),
+                "vehicle_state_fp_window": TessieStreamField("FpWindow", stream_window),
+                "vehicle_state_rd_window": TessieStreamField("RdWindow", stream_window),
+                "vehicle_state_rp_window": TessieStreamField("RpWindow", stream_window),
+            },
+        )
 
     @property
     @override
     def is_closed(self) -> bool | None:
         """Return if the cover is closed or not."""
-        return (
-            self.get("vehicle_state_fd_window") == TessieCoverStates.CLOSED
-            and self.get("vehicle_state_fp_window") == TessieCoverStates.CLOSED
-            and self.get("vehicle_state_rd_window") == TessieCoverStates.CLOSED
-            and self.get("vehicle_state_rp_window") == TessieCoverStates.CLOSED
+        windows = (
+            self.get("vehicle_state_fd_window"),
+            self.get("vehicle_state_fp_window"),
+            self.get("vehicle_state_rd_window"),
+            self.get("vehicle_state_rp_window"),
         )
+        if any(windows):
+            return False
+        return None if None in windows else True
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -106,13 +120,21 @@ class TessieChargePortEntity(TessieEntity, CoverEntity):
 
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the sensor."""
-        super().__init__(vehicle, "charge_state_charge_port_door_open")
+        super().__init__(
+            vehicle,
+            "charge_state_charge_port_door_open",
+            stream_fields={
+                "charge_state_charge_port_door_open": TessieStreamField(
+                    "ChargePortDoorOpen", stream_bool
+                )
+            },
+        )
 
     @property
     @override
     def is_closed(self) -> bool | None:
         """Return if the cover is closed or not."""
-        return not self._value
+        return None if self._value is None else not self._value
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -133,13 +155,21 @@ class TessieFrontTrunkEntity(TessieEntity, CoverEntity):
 
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the sensor."""
-        super().__init__(vehicle, "vehicle_state_ft")
+        super().__init__(
+            vehicle,
+            "vehicle_state_ft",
+            stream_fields={
+                "vehicle_state_ft": TessieStreamField(
+                    "DoorState", stream_bool, member="TrunkFront"
+                )
+            },
+        )
 
     @property
     @override
     def is_closed(self) -> bool | None:
         """Return if the cover is closed or not."""
-        return self._value == TessieCoverStates.CLOSED
+        return None if self._value is None else self._value == TessieCoverStates.CLOSED
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -157,13 +187,21 @@ class TessieRearTrunkEntity(TessieEntity, CoverEntity):
 
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the sensor."""
-        super().__init__(vehicle, "vehicle_state_rt")
+        super().__init__(
+            vehicle,
+            "vehicle_state_rt",
+            stream_fields={
+                "vehicle_state_rt": TessieStreamField(
+                    "DoorState", stream_bool, member="TrunkRear"
+                )
+            },
+        )
 
     @property
     @override
     def is_closed(self) -> bool | None:
         """Return if the cover is closed or not."""
-        return self._value == TessieCoverStates.CLOSED
+        return None if self._value is None else self._value == TessieCoverStates.CLOSED
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:

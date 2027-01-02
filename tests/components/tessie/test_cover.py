@@ -1,9 +1,12 @@
 """Test the Tessie cover platform."""
 
 from copy import deepcopy
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
@@ -11,7 +14,8 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -21,7 +25,9 @@ from .common import (
     TEST_RESPONSE,
     TEST_RESPONSE_ERROR,
     TEST_STATE_OF_ALL_VEHICLES,
+    TEST_VEHICLE_STATE_ONLINE,
     assert_entities,
+    set_stream_connected,
     setup_platform,
 )
 
@@ -217,3 +223,115 @@ async def test_charge_port_rejected(
     mock_set.assert_awaited_once_with()
     assert str(error.value) == f"Command failed, {TEST_RESPONSE_ERROR['reason']}"
     assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+
+async def test_streaming_covers(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test cover entities updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "FdWindow": {"interval_seconds": 1},
+                "FpWindow": {"interval_seconds": 1},
+                "RdWindow": {"interval_seconds": 1},
+                "RpWindow": {"interval_seconds": 1},
+                "ChargePortDoorOpen": {"interval_seconds": 1},
+                "DoorState": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.COVER])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {"key": "FdWindow", "value": {"windowStateValue": "WindowStateOpened"}},
+                {"key": "ChargePortDoorOpen", "value": {"booleanValue": True}},
+                {
+                    "key": "DoorState",
+                    "value": {"doorValue": {"TrunkFront": True, "TrunkRear": False}},
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("cover.test_vent_windows").state == CoverState.OPEN
+    assert hass.states.get("cover.test_charge_port_door").state == CoverState.OPEN
+    assert hass.states.get("cover.test_frunk").state == CoverState.OPEN
+    assert hass.states.get("cover.test_trunk").state == CoverState.CLOSED
+
+
+async def test_trunk_during_stream_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Use the explicit open command even when the last poll reports an open trunk."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"DoorState": {"interval_seconds": 1}}},
+    }
+    entry = await setup_platform(hass, [Platform.COVER])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    set_stream_connected(stream, False)
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"]["rt"] = 1
+    snapshot["vehicle_state"]["timestamp"] += 10000
+    mock_get_state.return_value = snapshot
+    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entity_id = "cover.test_trunk"
+    assert hass.states.get(entity_id).state == CoverState.OPEN
+    with patch("tesla_fleet_api.tessie.Vehicle.open_rear_trunk") as open_trunk:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+        open_trunk.assert_awaited_once_with()
+
+    set_stream_connected(stream, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    stream.handle_message(
+        {"data": [{"key": "DoorState", "value": {"doorValue": {"TrunkFront": True}}}]}
+    )
+    assert hass.states.get(entity_id).state == CoverState.OPEN
+    stream.handle_message(
+        {"data": [{"key": "DoorState", "value": {"doorValue": {"TrunkRear": False}}}]}
+    )
+    assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+
+async def test_partial_window_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """A missing window reading alone does not imply an open window."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {"fields": {"FdWindow": {"interval_seconds": 1}}},
+    }
+    await setup_platform(hass, [Platform.COVER])
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"].pop("fd_window")
+    snapshot["vehicle_state"]["timestamp"] += 10000
+    mock_get_state.return_value = snapshot
+    freezer.tick(STREAM_DISCONNECT_GRACE_PERIOD)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("cover.test_vent_windows").state == STATE_UNKNOWN
