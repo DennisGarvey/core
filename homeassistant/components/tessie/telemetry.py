@@ -23,6 +23,12 @@ def stream_float(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def stream_int(value: Any) -> int | None:
+    """Coerce a Fleet Telemetry numeric or stringValue payload to int."""
+    number = stream_float(value)
+    return None if number is None else int(number)
+
+
 def stream_round(value: Any, decimals: int) -> int | float | None:
     """Round a Fleet Telemetry number to the cached /state API precision."""
     number = stream_float(value)

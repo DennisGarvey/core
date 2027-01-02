@@ -2,7 +2,11 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
-from homeassistant.components.tessie.telemetry import stream_float, stream_round
+from homeassistant.components.tessie.telemetry import (
+    stream_float,
+    stream_int,
+    stream_round,
+)
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
@@ -24,13 +28,20 @@ async def test_no_stream_without_consumers(
 
 
 def test_stream_numeric_helpers() -> None:
-    """Test stream_float and stream_round coercion for telemetry values."""
+    """Test stream_float and stream_int coercion for telemetry values."""
     assert stream_float(None) is None
     assert stream_float(True) is None
     assert stream_float("not-a-number") is None
     assert stream_float("nan") is None
+    assert stream_int("inf") is None
+    assert stream_int(10**400) is None
     assert stream_float("54.5") == 54.5
     assert stream_float(42) == 42.0
+
+    assert stream_int(None) is None
+    assert stream_int("bad") is None
+    assert stream_int("180000") == 180000
+    assert stream_int(12.9) == 12
 
     assert stream_round(None, 1) is None
     assert stream_round("bad", 1) is None
