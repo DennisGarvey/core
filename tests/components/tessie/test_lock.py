@@ -1,17 +1,20 @@
 """Test the Tessie lock platform."""
 
-from unittest.mock import patch
+from copy import deepcopy
+from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .common import assert_entities, setup_platform
+from .streaming import advance_clock
 
 
 async def test_locks(
@@ -64,3 +67,20 @@ async def test_locks(
         )
         assert hass.states.get(entity_id).state == LockState.UNLOCKED
         mock_run.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("latch", [None, "Unknown"])
+async def test_unknown_cable_latch(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_get_state: AsyncMock,
+    latch: str | None,
+) -> None:
+    """An unknown polled latch should not imply that the cable is unlocked."""
+    await setup_platform(hass, [Platform.LOCK])
+    state = deepcopy(mock_get_state.return_value)
+    state["charge_state"]["charge_port_latch"] = latch
+    mock_get_state.return_value = state
+    entity_id = "lock.test_charge_cable_lock"
+    await advance_clock(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN

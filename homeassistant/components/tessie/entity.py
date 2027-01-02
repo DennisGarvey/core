@@ -80,6 +80,7 @@ class TessieEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _poll_unsub: CALLBACK_TYPE | None = None
+    _command_sequence = 0
     _fallback = False
     _poll_received = False
 
@@ -107,6 +108,7 @@ class TessieEntity(Entity):
             if field.supported(vehicle)
         }
         self._cached_fields = list(self._streams.values())
+        self._last_successful_command: dict[str, int] = {}
         self._pending: list[StreamValue] = []
         self._needs_polling = len(self._streams) < len(fields) or not self._streams
         self._primary_polled = not self._streams or (
@@ -311,13 +313,34 @@ class TessieEntity(Entity):
         *,
         updates: dict[str, Any] | None = None,
     ) -> None:
-        """Apply requested state changes only after the vehicle accepts the command."""
-        await handle_vehicle_command(
-            command, self.name if isinstance(self.name, str) else self.entity_id
-        )
+        """Run a command, preserving live updates to each affected field."""
+        self._command_sequence += 1
+        sequence = self._command_sequence
+        live_before = {
+            key: state.command_started(sequence)
+            for key, state in self._streams.items()
+            if updates and key in updates
+        }
+        try:
+            await handle_vehicle_command(
+                command, self.name if isinstance(self.name, str) else self.entity_id
+            )
+        finally:
+            snapshots = {
+                key: self._streams[key].command_finished(sequence)
+                for key in live_before
+            }
         if updates:
-            self.coordinator.data.update(updates)
-            self.async_write_ha_state()
+            for key, value in updates.items():
+                if sequence < self._last_successful_command.get(key, 0):
+                    continue
+                self._last_successful_command[key] = sequence
+                if state := self._streams.get(key):
+                    if state.live_updates == live_before[key]:
+                        state.command_completed(value, snapshots[key])
+                else:
+                    self.coordinator.data[key] = value
+            self._handle_vehicle_update()
 
 
 class TessieEnergyEntity(TessieBaseEntity):
