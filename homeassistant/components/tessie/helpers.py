@@ -63,3 +63,27 @@ async def handle_vehicle_command(command: Awaitable[dict[str, Any]], name: str) 
 def stream_bool(value: Any) -> bool | None:
     """Accept boolean telemetry values, including false."""
     return value if isinstance(value, bool) else None
+
+
+def stream_window(value: Any) -> bool | None:
+    """Convert a window state to the open flag used by /state."""
+    if value in ("WindowStateOpened", "WindowStatePartiallyOpen"):
+        return True
+    return False if value == "WindowStateClosed" else None
+
+
+def stream_charge_state(value: Any) -> str | None:
+    """Map a DetailedChargeState enum to the cached charging state."""
+    if isinstance(value, str):
+        state = value.removeprefix("DetailedChargeState")
+        if state in TessieChargeStates:
+            return state
+    return None
+
+
+def stream_charger_type(value: Any) -> str | None:
+    """Normalize charging cable types to the cached vehicle format."""
+    if not isinstance(value, str):
+        return None
+    kind = value.removeprefix("CableType")
+    return "<invalid>" if kind in ("Invalid", "Unknown", "SNA") else kind

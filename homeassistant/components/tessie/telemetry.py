@@ -49,8 +49,11 @@ class TessieStreamField:
     name: str | tuple[str, ...] | None
     convert: Callable[[Any], Any] = _identity
     parse_snapshot: Callable[[Any], Any] = _identity
+    stream_only: bool = False
+    optional: bool = False
     nullable: bool = False
     member: str | None = None
+    invalid_value: Any = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -62,6 +65,16 @@ class TessieStreamField:
     def supported(self, vehicle: TessieVehicleData) -> bool:
         """Return whether the vehicle streams all required signals."""
         return bool(self.names) and vehicle.streams_fields(*self.names)
+
+    def can_create(self, vehicle: TessieVehicleData, key: str) -> bool:
+        """Only expose optional sensors when the vehicle has a source for them."""
+        if self.stream_only:
+            return self.supported(vehicle)
+        return (
+            not self.optional
+            or key in vehicle.data_coordinator.data
+            or self.supported(vehicle)
+        )
 
 
 _STATE_SECTIONS = ("vehicle_state_", "charge_state_", "climate_state_", "drive_state_")
@@ -94,7 +107,7 @@ class StreamValue:
         self._parts: dict[str, Any] = {}
         self._in_flight_snapshots: dict[int, float] = {}
         self.value = field.parse_snapshot(coordinator.data.get(key))
-        self.available = True
+        self.available = not field.stream_only
         self._record_snapshot_timestamp(coordinator.data)
 
     def _snapshot_timestamp_ms(self, data: dict[str, Any]) -> float | None:
@@ -130,7 +143,9 @@ class StreamValue:
             *self._in_flight_snapshots.values(),
         )
         if is_resend:
-            if self._undated_live_update:
+            if self._undated_live_update or (
+                self.field.stream_only and not self.live_updates
+            ):
                 return False
             if frame_ts is None and (
                 self._command_at is not None
@@ -144,6 +159,8 @@ class StreamValue:
             and self._is_stale(frame_ts, last_vehicle_ts)
         ):
             return False
+        if value is None:
+            value = self.field.invalid_value
         if self.field.member is not None and isinstance(value, dict):
             if self.field.member not in value:
                 return False

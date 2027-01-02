@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "charge_state_fast_charger_present": {
+        "default": "mdi:flash-off",
+        "state": {
+          "on": "mdi:flash"
+        }
+      },
       "charge_state_scheduled_charging_pending": {
         "default": "mdi:battery-clock"
       },
@@ -22,6 +28,12 @@
       "climate_state_auto_steering_wheel_heat": {
         "default": "mdi:steering"
       },
+      "driver_seat_occupied": {
+        "default": "mdi:car-seat",
+        "state": {
+          "on": "mdi:account"
+        }
+      },
       "grid_status": {
         "state": {
           "off": "mdi:transmission-tower-off",
@@ -40,10 +52,25 @@
           "on": "mdi:camera"
         }
       },
+      "vehicle_state_homelink_nearby": {
+        "default": "mdi:remote-off",
+        "state": {
+          "on": "mdi:remote"
+        }
+      },
       "vehicle_state_is_user_present": {
         "default": "mdi:account-outline",
         "state": {
           "on": "mdi:account"
+        }
+      },
+      "vehicle_state_pin_to_drive_enabled": {
+        "default": "mdi:dialpad"
+      },
+      "vehicle_state_speed_limit_mode_active": {
+        "default": "mdi:speedometer",
+        "state": {
+          "on": "mdi:car-speed-limiter"
         }
       },
       "vehicle_state_tpms_soft_warning_fl": {

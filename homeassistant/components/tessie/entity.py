@@ -107,7 +107,9 @@ class TessieEntity(Entity):
             for name, field in fields.items()
             if field.supported(vehicle)
         }
-        self._cached_fields = list(self._streams.values())
+        self._cached_fields = [
+            state for state in self._streams.values() if not state.field.stream_only
+        ]
         self._last_successful_command: dict[str, int] = {}
         self._pending: list[StreamValue] = []
         self._needs_polling = len(self._streams) < len(fields) or not self._streams
@@ -262,6 +264,14 @@ class TessieEntity(Entity):
                 self.vehicle.pending_recovery.add(self._rehydrate)
             self._fallback = False
             self._stop_polling()
+            for state in self._streams.values():
+                if (
+                    state.field.stream_only
+                    and not state.live_updates
+                    and not state.available
+                ):
+                    state.available = True
+                    self._handle_vehicle_update()
             return
 
         self.vehicle.pending_recovery.discard(self._rehydrate)
@@ -301,7 +311,7 @@ class TessieEntity(Entity):
             else None
         )
         for state in self._streams.values():
-            if data is None:
+            if data is None or state.field.stream_only:
                 state.available = False
             else:
                 state.poll(data)
