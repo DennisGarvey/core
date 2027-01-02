@@ -5,6 +5,7 @@ from typing import override
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
+    MediaPlayerEntityFeature,
     MediaPlayerState,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -31,6 +32,14 @@ VOLUME_FACTOR = 31 / 3  # 10.333
 
 PARALLEL_UPDATES = 0
 
+SUPPORTED_MEDIA_FEATURES = (
+    MediaPlayerEntityFeature.NEXT_TRACK
+    | MediaPlayerEntityFeature.PAUSE
+    | MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    | MediaPlayerEntityFeature.VOLUME_SET
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -48,6 +57,7 @@ class TessieMediaEntity(TessieEntity, MediaPlayerEntity):
 
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
     _attr_volume_step = VOLUME_STEP
+    _attr_supported_features = SUPPORTED_MEDIA_FEATURES
 
     def __init__(
         self,
@@ -189,3 +199,39 @@ class TessieMediaEntity(TessieEntity, MediaPlayerEntity):
         if source := self.get("vehicle_state_media_info_now_playing_source"):
             return source
         return None
+
+    @override
+    async def async_set_volume_level(self, volume: float) -> None:
+        """Set volume level, range 0..1."""
+        await self.run(
+            self.api.adjust_volume(volume * VOLUME_FACTOR),
+            updates={"vehicle_state_media_info_audio_volume": volume * VOLUME_FACTOR},
+        )
+
+    @override
+    async def async_media_play(self) -> None:
+        """Send play command."""
+        if self.state != MediaPlayerState.PLAYING:
+            await self.run(
+                self.api.media_toggle_playback(),
+                updates={"vehicle_state_media_info_media_playback_status": "Playing"},
+            )
+
+    @override
+    async def async_media_pause(self) -> None:
+        """Send pause command."""
+        if self.state == MediaPlayerState.PLAYING:
+            await self.run(
+                self.api.media_toggle_playback(),
+                updates={"vehicle_state_media_info_media_playback_status": "Paused"},
+            )
+
+    @override
+    async def async_media_next_track(self) -> None:
+        """Send next track command."""
+        await self.run(self.api.media_next_track())
+
+    @override
+    async def async_media_previous_track(self) -> None:
+        """Send previous track command."""
+        await self.run(self.api.media_prev_track())
