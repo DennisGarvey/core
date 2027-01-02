@@ -521,6 +521,9 @@
           "on_grid": "On-grid"
         }
       },
+      "lifetime_energy_charged": {
+        "name": "Lifetime energy charged"
+      },
       "lifetime_energy_used": {
         "name": "Lifetime energy used"
       },
@@ -533,6 +536,9 @@
       "module_temp_min": {
         "name": "Battery module temperature min"
       },
+      "nominal_full_pack_energy": {
+        "name": "Nominal full pack energy"
+      },
       "pack_current": {
         "name": "Battery pack current"
       },
@@ -544,6 +550,9 @@
       },
       "phantom_drain_percent": {
         "name": "Phantom drain"
+      },
+      "self_driving_distance": {
+        "name": "Self-driving distance"
       },
       "solar_energy_exported": {
         "name": "Solar exported"
