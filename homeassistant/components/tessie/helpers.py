@@ -60,6 +60,15 @@ async def handle_vehicle_command(command: Awaitable[dict[str, Any]], name: str) 
         )
 
 
+def stream_hvac_power(value: str) -> bool | None:
+    """Return whether primary climate control is active."""
+    if value in ("HvacPowerStateOn", "HvacPowerStatePrecondition"):
+        return True
+    if value in ("HvacPowerStateOff", "HvacPowerStateOverheatProtect"):
+        return False
+    return None
+
+
 def stream_bool(value: Any) -> bool | None:
     """Accept boolean telemetry values, including false."""
     return value if isinstance(value, bool) else None

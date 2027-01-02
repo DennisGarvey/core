@@ -1,6 +1,6 @@
 """Test the Tessie climate platform."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -14,7 +14,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.tessie.const import TessieClimateKeeper
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -331,3 +331,76 @@ async def test_climate_cop_errors(
     mock_set.assert_awaited_once_with(on=True)
     assert error.value.translation_domain == "tessie"
     assert error.value.translation_key == "command_failed"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("power", ["HvacPowerStateOn", "HvacPowerStatePrecondition"])
+async def test_streaming_climate(
+    hass: HomeAssistant,
+    power: str,
+    entity_registry: er.EntityRegistry,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test climate entities updated via Fleet Telemetry."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "config": {
+            "fields": {
+                "HvacPower": {"interval_seconds": 1},
+                "HvacLeftTemperatureRequest": {"interval_seconds": 1},
+                "InsideTemp": {"interval_seconds": 60},
+                "ClimateKeeperMode": {"interval_seconds": 1},
+                "CabinOverheatProtectionMode": {"interval_seconds": 1},
+            }
+        },
+    }
+
+    entry = await setup_platform(hass, [Platform.CLIMATE])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    vehicle.stream_vehicle.handle_message(
+        {
+            "data": [
+                {"key": "HvacPower", "value": {"hvacPowerValue": power}},
+                {"key": "InsideTemp", "value": {"doubleValue": 21.5000001}},
+                {
+                    "key": "HvacLeftTemperatureRequest",
+                    "value": {"doubleValue": 22.5499999},
+                },
+                {
+                    "key": "ClimateKeeperMode",
+                    "value": {"climateKeeperModeValue": "ClimateKeeperModeStateDog"},
+                },
+                {
+                    "key": "CabinOverheatProtectionMode",
+                    "value": {
+                        "cabinOverheatProtectionModeValue": (
+                            "CabinOverheatProtectionModeStateOff"
+                        )
+                    },
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("climate.test_climate")
+    assert state is not None
+    assert state.state == HVACMode.HEAT_COOL
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.5
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == TessieClimateKeeper.DOG
+    )
+
+    cop_state = hass.states.get(cop_entity_id(entity_registry))
+    assert cop_state is not None
+    assert cop_state.state == HVACMode.OFF
+
+    vehicle.stream_vehicle.ingest({"HvacPower": "HvacPowerStateOverheatProtect"})
+    assert hass.states.get("climate.test_climate").state == HVACMode.OFF
+
+    vehicle.stream_vehicle.ingest({"HvacPower": "HvacPowerStateUnknown"})
+    assert hass.states.get("climate.test_climate").state == STATE_UNKNOWN

@@ -1,7 +1,9 @@
 """Test the Tessie select platform."""
 
-from unittest.mock import patch
+from copy import deepcopy
+from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
@@ -16,12 +18,13 @@ from homeassistant.components.tessie.const import (
     TessieSeatCoolerOptions,
     TessieSeatHeaterOptions,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .common import TEST_RESPONSE, assert_entities, setup_platform
+from .streaming import advance_clock
 
 
 async def test_select(
@@ -153,3 +156,21 @@ async def test_errors(hass: HomeAssistant) -> None:
         )
     mock_set.assert_called_once()
     assert isinstance(error.value.__cause__, UnsupportedVehicle)
+
+
+@pytest.mark.parametrize("level", [None, -1, 4])
+async def test_unknown_seat_levels(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_get_state: AsyncMock,
+    level: int | None,
+) -> None:
+    """A missing or invalid seat level should clear the previous selection."""
+    await setup_platform(hass, [Platform.SELECT])
+    state = deepcopy(mock_get_state.return_value)
+    state["climate_state"]["seat_heater_left"] = level
+    del state["climate_state"]["seat_fan_front_left"]
+    mock_get_state.return_value = state
+    await advance_clock(hass, freezer)
+    assert hass.states.get("select.test_seat_heater_left").state == STATE_UNKNOWN
+    assert hass.states.get("select.test_seat_cooler_left").state == STATE_UNKNOWN

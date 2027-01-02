@@ -15,6 +15,13 @@ from .entity import TessieEnergyEntity, TessieEntity
 from .helpers import handle_command
 from .models import TessieEnergyData
 
+# Remove stream mappings to force polling because telemetry can omit seat
+# climate shutdown when occupants exit.
+# https://github.com/teslamotors/fleet-telemetry/issues/632
+# Once fixed, restore SEAT_STREAM_FIELDS and add mappings for these signals:
+# SeatHeaterLeft, SeatHeaterRight, SeatHeaterRearLeft,
+# SeatHeaterRearCenter, SeatHeaterRearRight, ClimateSeatCoolingFrontLeft
+# and ClimateSeatCoolingFrontRight.
 SEAT_HEATERS = {
     "climate_state_seat_heater_left": "front_left",
     "climate_state_seat_heater_right": "front_right",
@@ -83,7 +90,10 @@ class TessieSeatHeaterSelectEntity(TessieEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the current selected option."""
-        return self._attr_options[self._value]
+        value = self._value
+        if isinstance(value, int) and 0 <= value < len(self._attr_options):
+            return self._attr_options[value]
+        return None
 
     @override
     async def async_select_option(self, option: str) -> None:
@@ -109,7 +119,10 @@ class TessieSeatCoolerSelectEntity(TessieEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the current selected option."""
-        return self._attr_options[self._value]
+        value = self._value
+        if isinstance(value, int) and 0 <= value < len(self._attr_options):
+            return self._attr_options[value]
+        return None
 
     @override
     async def async_select_option(self, option: str) -> None:
