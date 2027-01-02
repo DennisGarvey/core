@@ -46,15 +46,22 @@ def _identity(value: Any) -> Any:
 class TessieStreamField:
     """Map a telemetry signal to the representation used by a /state field."""
 
-    name: str | None
+    name: str | tuple[str, ...] | None
     convert: Callable[[Any], Any] = _identity
     parse_snapshot: Callable[[Any], Any] = _identity
     nullable: bool = False
     member: str | None = None
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Return the signals required to populate this field."""
+        if self.name is None:
+            return ()
+        return self.name if isinstance(self.name, tuple) else (self.name,)
+
     def supported(self, vehicle: TessieVehicleData) -> bool:
         """Return whether the vehicle streams all required signals."""
-        return self.name is not None and vehicle.streams_fields(self.name)
+        return bool(self.names) and vehicle.streams_fields(*self.names)
 
 
 _STATE_SECTIONS = ("vehicle_state_", "charge_state_", "climate_state_", "drive_state_")
@@ -84,6 +91,7 @@ class StreamValue:
         self.field = field
         prefix = next((p for p in _STATE_SECTIONS if key.startswith(p)), None)
         self._timestamp_key = f"{prefix}timestamp" if prefix else None
+        self._parts: dict[str, Any] = {}
         self._in_flight_snapshots: dict[int, float] = {}
         self.value = field.parse_snapshot(coordinator.data.get(key))
         self.available = True
@@ -112,7 +120,9 @@ class StreamValue:
             self._command_at is not None and 0 < timestamp == latest
         )
 
-    def apply_frame(self, value: Any, frame_ts: float | None, is_resend: bool) -> bool:
+    def apply_frame(
+        self, name: str, value: Any, frame_ts: float | None, is_resend: bool
+    ) -> bool:
         """Accept a telemetry reading unless a newer observation already exists."""
         last_vehicle_ts = max(
             self._last_stream_ts_ms,
@@ -138,6 +148,9 @@ class StreamValue:
             if self.field.member not in value:
                 return False
             value = value[self.field.member]
+        if isinstance(self.field.name, tuple):
+            self._parts[name] = value
+            value = self._parts
         parsed = self.field.convert(value) if value is not None else None
         self.value = parsed
         if not is_resend:
@@ -194,6 +207,7 @@ class StreamValue:
             and (self._undated_live_update or parsed_value != self._last_stream_value)
         ):
             return True
+        self._parts.clear()
         self.value = parsed_value
         self._last_stream_valid = True
         self._command_at = None

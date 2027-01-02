@@ -150,11 +150,11 @@ class TessieEntity(Entity):
         self.async_on_remove(self._remove_stream_listeners)
         signals: dict[str, list[StreamValue]] = {}
         for state in self._streams.values():
-            if (name := state.field.name) is not None:
+            for name in state.field.names:
                 signals.setdefault(name, []).append(state)
         for name, states in signals.items():
             self.async_on_remove(
-                stream.listen_field(name, partial(self._handle_frame, states))
+                stream.listen_field(name, partial(self._handle_frame, name, states))
             )
         self.async_on_remove(stream.listen_connection(self._handle_connection))
         self._handle_connection(stream.connected)
@@ -225,7 +225,7 @@ class TessieEntity(Entity):
         return pending
 
     @callback
-    def _handle_frame(self, states: list[StreamValue], value: Any) -> None:
+    def _handle_frame(self, name: str, states: list[StreamValue], value: Any) -> None:
         """Publish related values such as latitude and longitude together."""
         stream = self.vehicle.stream_vehicle
         if stream is None:
@@ -239,7 +239,7 @@ class TessieEntity(Entity):
         frame_ts = parsed.timestamp() * 1000 if parsed and parsed.tzinfo else None
         changed = False
         for state in states:
-            if state.apply_frame(value, frame_ts, is_resend):
+            if state.apply_frame(name, value, frame_ts, is_resend):
                 changed = True
         if changed:
             self._handle_vehicle_update()
