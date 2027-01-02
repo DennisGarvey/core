@@ -16,11 +16,11 @@ from tesla_fleet_api.exceptions import (
     SubscriptionRequired,
     TeslaFleetError,
 )
-from tesla_fleet_api.tessie import Tessie
+from tesla_fleet_api.tessie import Tessie, TessieStream
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ACCESS_TOKEN, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_ACCESS_TOKEN, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -38,6 +38,7 @@ from .coordinator import (
     TessieStateUpdateCoordinator,
 )
 from .models import TessieData, TessieEnergyData, TessieVehicleData
+from .stream import VehicleStreamRecovery
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -57,6 +58,8 @@ PLATFORMS = [
 
 _LOGGER = logging.getLogger(__name__)
 
+TELEMETRY_CONFIG_TIMEOUT = 10
+
 type TessieConfigEntry = ConfigEntry[TessieData]
 
 RETRY_EXCEPTIONS = (
@@ -65,6 +68,28 @@ RETRY_EXCEPTIONS = (
     ServiceUnavailable,
     GatewayTimeout,
 )
+
+
+async def _async_fetch_streamed_fields(vehicle: TessieVehicleData) -> None:
+    """Load the synced fields, retaining polling if telemetry is unavailable."""
+    try:
+        async with asyncio.timeout(TELEMETRY_CONFIG_TIMEOUT):
+            telemetry_config = await vehicle.api.get_fleet_telemetry_config()
+    except (TeslaFleetError, ClientError, TimeoutError, ValueError) as err:
+        _LOGGER.warning(
+            "Could not fetch Fleet Telemetry config for %s; using polling: %s",
+            vehicle.vin,
+            err,
+        )
+        return
+    if (
+        isinstance(telemetry_config, dict)
+        and telemetry_config.get("synced")
+        and telemetry_config.get("key_paired") is not False
+        and isinstance(config := telemetry_config.get("config"), dict)
+        and isinstance(fields := config.get("fields"), dict)
+    ):
+        vehicle.streamed_fields = frozenset(fields)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> None:
@@ -95,6 +120,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
         ) from e
+
+    def _handle_stream_error(err: TeslaFleetError) -> None:
+        if isinstance(err, InvalidToken):
+            entry.async_start_reauth(hass)
+
+    stream = TessieStream(session, api_key, on_auth_error=_handle_stream_error)
 
     vehicles: list[TessieVehicleData] = []
     for vehicle in state_of_all_vehicles["results"]:
@@ -128,8 +159,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
                     hw_version=vehicle["last_state"]["vehicle_config"]["driver_assist"],
                     serial_number=vin,
                 ),
+                stream=stream,
             )
         )
+
+    await asyncio.gather(*(_async_fetch_streamed_fields(v) for v in vehicles))
 
     # Energy Sites
     energysites: list[TessieEnergyData] = []
@@ -245,6 +279,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
         )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if stream.vehicles:
+
+        async def _async_close_stream(_event: Event) -> None:
+            await stream.async_close()
+
+        for vehicle in vehicles:
+            if vehicle_stream := vehicle.stream_vehicle:
+                VehicleStreamRecovery(hass, entry, vehicle, vehicle_stream)
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close_stream)
+        )
+        entry.async_on_unload(stream.async_close)
+        stream.start()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> None:
